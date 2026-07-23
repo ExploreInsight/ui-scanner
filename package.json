@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "tw": "tailwindcss -i ./popup/tailwind.src.css -o ./popup/tailwind.out.css",
+    "tw": "tailwindcss -i ./popup/tailwind.src.css -o ./popup/tailwind.out.css && tailwindcss -i ./options/tailwind.src.css -o ./options/tailwind.out.css",
     "dev": "bun run tw && plasmo dev",
     "build": "bun run tw && plasmo build",
     "package": "bun run tw && plasmo package"

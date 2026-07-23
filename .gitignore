@@ -4,6 +4,7 @@ build/
 
 # Generated CSS (compiled from tailwind.src.css by @tailwindcss/cli)
 popup/tailwind.out.css
+options/tailwind.out.css
 
 # opencode runtime files (keep only skills/ directory)
 .opencode/.gitignore

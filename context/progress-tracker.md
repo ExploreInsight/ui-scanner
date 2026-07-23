@@ -49,24 +49,32 @@ Phase 1 steps:
 - **Popup styling fix** — Popup was using custom `style.css` with hardcoded hex colors, violating `code-standards.md` ("Tailwind only, no custom CSS files"). Tailwind v4 wasn't actually wired (no `@import "tailwindcss"`). Switched to standalone Tailwind v4 CLI (`@tailwindcss/cli`) — no postcss config needed, avoiding Plasmo/Parcel/jiti `node:module` resolution bug on Windows. `popup/tailwind.src.css` has `@import "tailwindcss"` + body sizing; `bun run tw` pre-compiles to `popup/tailwind.out.css` which `popup/index.tsx` imports. `package.json` scripts (`dev`/`build`/`package`) chain `bun run tw && plasmo ...`. Popup JSX rewritten with Tailwind classes aligned with `ui-context.md` color tokens.
 - **React mount fix** — Plasmo 0.90.5 popup bundle was defining the React component but never mounting it — empty `<div id="__plasmo"></div>` rendered in popup.html. Added manual mount in `popup/index.tsx`: dynamic `import("react-dom/client")`, `createRoot(document.getElementById("__plasmo")).render(<IndexPopup />)`, gated on `DOMContentLoaded` if document still loading. Installed `react-dom@19.2.8` (was missing). UI now renders with scan button + 3 copy buttons.
 
+## Phase 2 — User-Configurable Rules (in progress)
+
+- **Branch**: `v1`
+- **Spec**: [phase-2-spec.md](features/phase-2-spec.md)
+- **Built** on `v1`:
+  - `storage/index.ts` — added `loadActiveRules` / `saveUserRules` / `clearUserRules`, types `RuleSet` and `RuleSource`
+  - `options/parse-json.ts`, `parse-markdown.ts`, `parse-properties.ts`, `parse-rules.ts` (dispatch)
+  - `options/validate-rules.ts` — required fields, enum enforcement, unique id check, `coerceExpected` / `summarizeRules` helpers
+  - `options/index.tsx` + `options/tailwind.src.css` — drag/drop + button file input, parse preview, save, reset, source banner, manual react mount
+  - `popup/index.tsx` — ⚙ settings icon button → `chrome.runtime.openOptionsPage()`; handleScan now uses `loadActiveRules()` instead of `DEFAULT_RULES`
+  - `package.json` — `tw` script now compiles both `popup/` and `options/` Tailwind inputs
+  - manifest auto-gains `options_ui: { page: options.html, open_in_tab: true }` from Plasmo
+
 ## In Progress
 
 _None_
 
 ## Next Up
 
-- Phase 2 — user-configurable rules via uploaded config file. Spec written: [phase-2-spec.md](features/phase-2-spec.md).
-  - Settings ⚙ button in popup header → opens options page
-  - File upload (JSON / Markdown / .properties) → parsed → saved to Chrome Storage
-  - Saved rules replace `DEFAULT_RULES` when present; fallback to defaults otherwise
-  - Reset button clears storage
-- Implement per spec, in this order:
-  1. `storage/index.ts` — add `loadActiveRules`, `saveUserRules`, `clearUserRules`
-  2. `popup/index.tsx` — settings icon button + load active rules in handleScan
-  3. `options/parse-rules.ts` + format parsers
-  4. `options/validate-rules.ts`
-  5. `options/index.tsx` — UI
-- Verify with round-trip test: upload JSON → save → reload → Scan uses user rules → Reset → falls back to defaults
+- Verify Phase 2 end-to-end in Chrome:
+  - Open extension popup → ⚙ icon → options page loads in new tab
+  - Upload a JSON / Markdown / properties file → preview shows → Save
+  - Reload extension (or restart browser) → Scan uses user rules
+  - Reset → falls back to `DEFAULT_RULES`
+- Accept criteria from [phase-2-spec.md](features/phase-2-spec.md) — round-trip test
+- Once verified, merge `v1` → `main`
 
 ## Open Questions
 
