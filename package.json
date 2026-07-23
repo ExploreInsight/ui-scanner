@@ -1,0 +1,26 @@
+{
+  "name": "ui-audit",
+  "displayName": "UI Audit",
+  "description": "Audit React UIs against design rules and generate AI-ready reports",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tw": "tailwindcss -i ./popup/tailwind.src.css -o ./popup/tailwind.out.css",
+    "dev": "bun run tw && plasmo dev",
+    "build": "bun run tw && plasmo build",
+    "package": "bun run tw && plasmo package"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.3",
+    "@types/bun": "latest",
+    "tailwindcss": "^4.3.3"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "plasmo": "^0.90.5",
+    "react-dom": "^19.2.8"
+  }
+}

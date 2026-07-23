@@ -1,0 +1,32 @@
+node_modules/
+build/
+.plasmo/
+
+# Generated CSS (compiled from tailwind.src.css by @tailwindcss/cli)
+popup/tailwind.out.css
+
+# opencode runtime files (keep only skills/ directory)
+.opencode/.gitignore
+.opencode/package.json
+.opencode/package-lock.json
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+.vscode/
+.idea/
+
+# Env
+.env
+.env.local
+
+# Bun
+bun.lockb
