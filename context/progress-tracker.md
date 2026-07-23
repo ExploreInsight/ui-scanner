@@ -60,6 +60,9 @@ Phase 1 steps:
   - `options/index.tsx` + `options/tailwind.src.css` — drag/drop + button file input, parse preview, save, reset, source banner, manual react mount
   - `popup/index.tsx` — ⚙ settings icon button → `chrome.runtime.openOptionsPage()`; handleScan now uses `loadActiveRules()` instead of `DEFAULT_RULES`
   - `package.json` — `tw` script now compiles both `popup/` and `options/` Tailwind inputs
+  - `examples/form-component-rules.json` — 6 form/control rules
+  - `examples/layout-structure-rules.md` — 8 layout/structure rules
+  - `examples/README.md` — what each file tests
   - manifest auto-gains `options_ui: { page: options.html, open_in_tab: true }` from Plasmo
 
 ## In Progress
