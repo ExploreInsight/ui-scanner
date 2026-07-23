@@ -13,11 +13,24 @@ function compareExact(expected: string, actual: string | null): boolean {
   return actual !== null && actual === expected;
 }
 
-function compareRegex(expected: RegExp, actual: string | null): boolean {
+function compareRegexObject(expected: RegExp, actual: string | null): boolean {
   return actual !== null && expected.test(actual);
 }
 
-function compareTolerance(expected: string, actual: string | null, tolerance: number): boolean {
+function compareRegexString(expected: string, actual: string | null): boolean {
+  if (actual === null) return false;
+  try {
+    return new RegExp(expected).test(actual);
+  } catch {
+    return false;
+  }
+}
+
+function compareTolerance(
+  expected: string,
+  actual: string | null,
+  tolerance: number,
+): boolean {
   if (actual === null) return false;
 
   const expectedPx = parsePxValue(expected);
@@ -30,16 +43,26 @@ function compareTolerance(expected: string, actual: string | null, tolerance: nu
   return compareExact(expected, actual);
 }
 
+const REGEX_HINT = /\\[dwsbnrtDSWBNRT]|^\^.*\$$|[\[\]\(\)\|]/;
+
+function looksLikeRegex(value: string): boolean {
+  return REGEX_HINT.test(value);
+}
+
 export function compareValues(options: CompareOptions): boolean {
   const { expected, actual, tolerance } = options;
 
-  if (tolerance !== undefined && typeof expected === "string") {
+  if (expected instanceof RegExp) {
+    return compareRegexObject(expected, actual);
+  }
+
+  if (looksLikeRegex(expected)) {
+    return compareRegexString(expected, actual);
+  }
+
+  if (tolerance !== undefined) {
     return compareTolerance(expected, actual, tolerance);
   }
 
-  if (expected instanceof RegExp) {
-    return compareRegex(expected, actual);
-  }
-
-  return compareExact(expected as string, actual);
+  return compareExact(expected, actual);
 }

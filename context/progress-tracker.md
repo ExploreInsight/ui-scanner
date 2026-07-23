@@ -71,12 +71,14 @@ _None_
 
 ## Next Up
 
-- Verify Phase 2 end-to-end in Chrome:
+- Verify Phase 2 end-to-end in Chrome with fixed `examples/layout-structure-rules.md`:
   - Open extension popup → ⚙ icon → options page loads in new tab
-  - Upload a JSON / Markdown / properties file → preview shows → Save
-  - Reload extension (or restart browser) → Scan uses user rules
-  - Reset → falls back to `DEFAULT_RULES`
-- Accept criteria from [phase-2-spec.md](features/phase-2-spec.md) — round-trip test
+  - Drop `layout-structure-rules.md` (now with `category` per rule) → 8 valid
+  - Save → reports "Saved." → Reset button turns red & active
+  - Scan any page → report uses layout rules (8), not defaults (10)
+  - Reset → falls back to `DEFAULT_RULES` → Reset button greys out
+- Verify compare.ts regex strings fix: drop `form-component-rules.json`, scan, expect
+  real pass/fail (e.g., form-submit-padding regex `\d+px` should match real values)
 - Once verified, merge `v1` → `main`
 
 ## Open Questions

@@ -27,6 +27,7 @@ function IndexOptions() {
   const [savedAt, setSavedAt] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragOver, setDragOver] = useState(false)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   useEffect(() => {
     void refreshActive()
@@ -58,22 +59,37 @@ function IndexOptions() {
   const handleSave = async () => {
     if (validatedRules.length === 0) return
     setBusy(true)
-    await saveUserRules(validatedRules)
-    await refreshActive()
-    setSavedAt(Date.now())
-    setBusy(false)
+    try {
+      await saveUserRules(validatedRules)
+      await refreshActive()
+      setSavedAt(Date.now())
+    } catch (e) {
+      setSavedAt(null)
+      setErrorMessage(
+        e instanceof Error ? e.message : "Save failed",
+      )
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleReset = async () => {
     if (!confirm("Clear your custom rules and use the bundled defaults?")) return
     setBusy(true)
-    await clearUserRules()
-    await refreshActive()
-    setParseResult(null)
-    setValidatedRules([])
-    setValidationErrors([])
-    setSavedAt(null)
-    setBusy(false)
+    try {
+      await clearUserRules()
+      await refreshActive()
+      setParseResult(null)
+      setValidatedRules([])
+      setValidationErrors([])
+      setSavedAt(null)
+    } catch (e) {
+      setErrorMessage(
+        e instanceof Error ? e.message : "Reset failed",
+      )
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleDrop = (e: React.DragEvent) => {
@@ -167,7 +183,7 @@ function IndexOptions() {
                   onClick={handleSave}
                   disabled={busy || validatedRules.length === 0}
                 >
-                  Save rules
+                  {busy ? "Saving…" : "Save rules"}
                 </button>
               </div>
             </div>
@@ -220,11 +236,20 @@ function IndexOptions() {
                   Saved. New scans will use these rules.
                 </p>
               )}
+              {errorMessage && (
+                <p className="text-xs text-red-400 mt-1">
+                  Error: {errorMessage}
+                </p>
+              )}
             </div>
             <button
-              className="py-1.5 px-3 bg-red-900 hover:bg-red-800 text-red-300 border border-red-700 rounded-md text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+              className={
+                activeSource === "user"
+                  ? "py-1.5 px-3 bg-red-600 hover:bg-red-500 text-white border border-red-700 rounded-md text-xs font-medium"
+                  : "py-1.5 px-3 bg-gray-800 text-gray-500 border border-gray-700 rounded-md text-xs cursor-not-allowed"
+              }
               onClick={handleReset}
-              disabled={busy || activeSource === "default"}
+              disabled={busy || activeSource !== "user"}
             >
               Reset to defaults
             </button>
