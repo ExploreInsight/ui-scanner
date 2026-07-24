@@ -4,7 +4,7 @@ import type { ExtractedStyles } from "../contents/types"
 
 // ** import lib
 import { evaluateRules } from "../rules/evaluate-rules"
-import { DEFAULT_RULES } from "../rules/default-rules"
+import { loadActiveRules } from "../storage"
 import { formatMarkdown } from "../report/format-markdown"
 import { formatPrompt } from "../report/format-prompt"
 import { formatRaw } from "../report/format-raw"
@@ -22,18 +22,23 @@ function IndexPopup() {
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
+  const openSettings = () => {
+    chrome.runtime.openOptionsPage()
+  }
+
   const handleScan = async () => {
     setLoading(true)
     setError(null)
     setReport(null)
 
     try {
+      const active = await loadActiveRules()
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true })
       const tabId = tabs[0]?.id
       if (!tabId) throw new Error("No active tab found")
 
-      const selectors = DEFAULT_RULES.map((r) => r.selector)
-      const properties = [...new Set(DEFAULT_RULES.map((r) => r.property))]
+      const selectors = active.rules.map((r) => r.selector)
+      const properties = [...new Set(active.rules.map((r) => r.property))]
 
       const response = await chrome.tabs.sendMessage(tabId, {
         type: "EXTRACT_STYLES",
@@ -47,7 +52,7 @@ function IndexPopup() {
 
       const styles = response.styles as ExtractedStyles[]
       const tabUrl = tabs[0]?.url ?? ""
-      const result = evaluateRules(DEFAULT_RULES, styles, tabUrl)
+      const result = evaluateRules(active.rules, styles, tabUrl)
       setReport(result)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Scan failed")
@@ -84,8 +89,16 @@ function IndexPopup() {
 
   return (
     <div className="bg-gray-900 text-gray-100 p-4 min-h-screen font-sans">
-      <div className="mb-3">
+      <div className="mb-3 flex items-center justify-between">
         <h1 className="text-lg font-semibold text-gray-50 m-0">UI Audit</h1>
+        <button
+          className="text-gray-400 hover:text-blue-400 text-lg leading-none px-2 py-1 rounded transition-colors"
+          onClick={openSettings}
+          aria-label="Open settings"
+          title="Open settings"
+        >
+          &#9881;
+        </button>
       </div>
 
       <button
