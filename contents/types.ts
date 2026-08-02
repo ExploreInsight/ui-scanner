@@ -2,6 +2,7 @@
 import type {
   DesignRule,
   RuleCategory,
+  RuleOperator,
   ElementIdentity,
   ElementStyles,
 } from "../rules/types"
@@ -15,9 +16,11 @@ export interface ExtractedStyles {
 
 // ─── Wire format ──────────────────────────────────────────────────────
 // chrome.tabs.sendMessage uses the structured clone algorithm, which
-// drops RegExp instances. To preserve V1 behaviour (default rules with
+// drops RegExp instances. To preserve V1/V2 behaviour (rules with
 // expected: /regex/) the popup serializes expected as WireRegex and the
-// content script rebuilds the RegExp before evaluation.
+// content script rebuilds the RegExp before evaluation. All other V2
+// expected shapes (string, number, range object, string array) are
+// already JSON-safe and pass through.
 
 export interface WireRegex {
   __regex: true;
@@ -25,13 +28,14 @@ export interface WireRegex {
   flags: string;
 }
 
-export type WireExpected = string | WireRegex;
+export type WireExpected = string | number | WireRegex | { min: number; max: number } | string[] | null;
 
 export interface WireRule {
   id: string;
   category: RuleCategory;
   property: string;
   selector: string;
+  operator: RuleOperator;
   expected: WireExpected;
   tolerance?: number;
   severity: DesignRule["severity"];
@@ -57,18 +61,40 @@ export function isWireRegex(value: unknown): value is WireRegex {
   );
 }
 
-export function serializeExpected(expected: string | RegExp): WireExpected {
+export function serializeExpected(expected: unknown): WireExpected {
   if (expected instanceof RegExp) {
     return { __regex: true, source: expected.source, flags: expected.flags };
   }
-  return expected;
+  if (expected === undefined) return null;
+  if (
+    typeof expected === "string" ||
+    typeof expected === "number" ||
+    Array.isArray(expected) ||
+    (typeof expected === "object" && expected !== null)
+  ) {
+    return expected as WireExpected;
+  }
+  return String(expected)
 }
 
-export function deserializeExpected(expected: WireExpected): string | RegExp {
-  if (isWireRegex(expected)) {
-    return new RegExp(expected.source, expected.flags);
+export function deserializeExpected(
+  operator: RuleOperator,
+  wireExpected: WireExpected,
+): unknown {
+  switch (operator) {
+    case "regex":
+      if (isWireRegex(wireExpected)) {
+        return new RegExp(wireExpected.source, wireExpected.flags)
+      }
+      if (typeof wireExpected === "string") return wireExpected
+      return null
+    case "exists":
+      return undefined
+    case "exact":
+    case "range":
+    case "oneOf":
+      return wireExpected
   }
-  return expected;
 }
 
 export function ruleToWire(rule: DesignRule): WireRule {
@@ -77,6 +103,7 @@ export function ruleToWire(rule: DesignRule): WireRule {
     category: rule.category,
     property: rule.property,
     selector: rule.selector,
+    operator: rule.operator,
     expected: serializeExpected(rule.expected),
     severity: rule.severity,
     description: rule.description,
@@ -91,7 +118,8 @@ export function wireToRule(wire: WireRule): DesignRule {
     category: wire.category,
     property: wire.property,
     selector: wire.selector,
-    expected: deserializeExpected(wire.expected),
+    operator: wire.operator,
+    expected: deserializeExpected(wire.operator, wire.expected),
     severity: wire.severity,
     description: wire.description,
   };

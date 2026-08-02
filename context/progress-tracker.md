@@ -73,7 +73,99 @@ _None_
 
 ## Next Up
 
-- V2.3 — Rule Schema V2 (operators, comparator registry, normalizer, V1 migration)
+- V2.4 — React bridge spike (fixture app, adapter, prove primitives work)
+
+## V2.3 — Rule Schema V2 ✅ COMPLETE
+
+What landed:
+
+**Comparators** (`rules/comparators/`):
+- `exact.ts` — string/number equality
+- `regex.ts` — RegExp or regex-source match (handles flags)
+- `range.ts` — `{ min, max }` numeric (px-aware, also reads raw numbers)
+- `one-of.ts` — `string[]` membership
+- `exists.ts` — non-null and non-empty
+
+Each comparator returns `{ passed, reason? }`. Pure functions, no DOM, no formatting.
+
+**Registry** (`rules/comparator-registry.ts`):
+- `getComparator(operator)` lookup
+- `isRuleOperator(value)` guard
+- `RULE_OPERATORS` enum list
+
+**Normalizer** (`rules/normalize.ts`):
+- `trimValue`, `parsePx`
+- `expandSpacingShorthand` — `"8px 16px"` → 4 sides
+- `normalizeColor` — rgb/rgba/named/hex → lowercase hex
+- `normalizeFontWeight` — `bold` → `700`
+- `normalizeProperty(property, value)` — top-level
+- `readProperty(styles, property)` — pipeline for evaluator
+
+**Migration** (`rules/migrate-rule.ts`):
+- `RULE_SCHEMA_VERSION = 2`
+- `migrateRule(input)` → `{ rule, migrated, notes }`
+  - V2 passthrough (already has `operator`)
+  - V1 inference: RegExp → regex, regex-like string → regex, else → exact. `expected` coerced to string.
+  - Filters invalid rules (returns null)
+- `migrateRules(inputs)` array helper
+- Idempotent: V2 rules unchanged.
+
+**Evaluator** (`rules/evaluate-rules.ts`):
+- Now dispatches via `getComparator(rule.operator)`
+- Calls `readProperty(element, rule.property)` for normalization
+- `serializeExpected(expected)` handles all V2 shapes (string, number, RegExp, array, object)
+- Unknown operator → failed finding (defensive)
+
+**Types** (`rules/types.ts`):
+- `RuleOperator = "exact" | "regex" | "range" | "oneOf" | "exists"`
+- `RuleSeverity` extracted
+- `DesignRule.operator` added, `expected` now `unknown`
+
+**Defaults** (`rules/default-rules.ts`):
+- Each rule updated with explicit `operator` (mix of `regex` and `exists`)
+
+**Storage** (`storage/index.ts`):
+- `loadActiveRules()` runs `migrateRules` on raw user rules before returning
+- Migrated user rules replace legacy V1 rules transparently
+
+**Wire format** (`contents/types.ts`):
+- `WireRule.operator` field added
+- `WireExpected` now `string | number | WireRegex | {min,max} | string[] | null`
+- `deserializeExpected(operator, wireExpected)` dispatches per operator
+- `exists` always deserializes to `undefined`
+
+**Parsers** (`options/parse-{markdown,properties}.ts`):
+- Added `operator` to `FIELD_NAMES` / `VALID_FIELDS`
+
+**Validator** (`options/validate-rules.ts`):
+- New `isValidOperator` guard
+- Operator validation error message
+- Validation delegates final shape to `migrateRule`
+- `summarizeRules` shows `[operator]:` prefix per rule
+- Added `layout` to RULE_CATEGORIES
+
+**Removed**:
+- `rules/compare.ts` — replaced by comparator registry
+- `tests/compare.test.ts` — superseded by per-comparator tests
+
+Tests added (111 total, all pass):
+
+- `tests/exact.test.ts` (5)
+- `tests/regex.test.ts` (7)
+- `tests/range.test.ts` (7)
+- `tests/one-of.test.ts` (5)
+- `tests/exists.test.ts` (4)
+- `tests/normalize.test.ts` (~20)
+- `tests/migrate-rule.test.ts` (~16)
+- `tests/evaluate-rules.test.ts` rewritten (12 tests, all 5 operators + identity + unknown-op fallback)
+- `tests/serialize-rule.test.ts` updated (range + oneOf + exists round-trips)
+
+Verification: `bun run check` — typecheck clean,
+**111/111 tests pass**, plasmo build green.
+
+V1 rule files continue to load via migration. V2 rule
+files with `operator: "oneOf" | "range" | "exists"` work
+end-to-end through storage → wire → evaluator.
 
 ## V2.2 — Stable Element Identity ✅ COMPLETE
 

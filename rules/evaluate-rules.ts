@@ -3,7 +3,8 @@ import type { DesignRule, DriftReport, DriftResult } from "./types"
 import type { ExtractedStyles } from "../contents/types"
 
 // ** import lib
-import { compareValues } from "./compare"
+import { getComparator } from "./comparator-registry"
+import { readProperty } from "./normalize"
 
 export function evaluateRules(
   rules: DesignRule[],
@@ -26,7 +27,7 @@ export function evaluateRules(
         passed: false,
         selector: rule.selector,
         property: rule.property,
-        expected: rule.expected instanceof RegExp ? rule.expected.source : rule.expected,
+        expected: serializeExpected(rule.expected),
         actual: null,
         severity: rule.severity,
         category: rule.category,
@@ -37,27 +38,8 @@ export function evaluateRules(
     }
 
     for (const element of extracted.elements) {
-      const actualValue = element.styles[rule.property] ?? null
-
-      const passed = compareValues({
-        expected: rule.expected,
-        actual: actualValue,
-        tolerance: rule.tolerance,
-      })
-
-      const scanId = element.identity?.scanId
-      results.push({
-        ruleId: scanId ? `${rule.id}[${scanId}]` : `${rule.id}[${element.index}]`,
-        passed,
-        selector: rule.selector,
-        property: rule.property,
-        expected: rule.expected instanceof RegExp ? rule.expected.source : rule.expected,
-        actual: actualValue,
-        severity: rule.severity,
-        category: rule.category,
-        description: rule.description,
-        element: element.identity,
-      })
+      const result = evaluateOne(rule, element)
+      results.push(result)
     }
   }
 
@@ -66,4 +48,51 @@ export function evaluateRules(
     timestamp: Date.now(),
     results,
   }
+}
+
+function evaluateOne(
+  rule: DesignRule,
+  element: import("./types").ElementStyles,
+): DriftResult {
+  const actualValue = readProperty(element, rule.property)
+  const comparator = getComparator(rule.operator)
+  const scanId = element.identity?.scanId
+
+  const baseResult = {
+    ruleId: scanId ? `${rule.id}[${scanId}]` : `${rule.id}[${element.index}]`,
+    selector: rule.selector,
+    property: rule.property,
+    expected: serializeExpected(rule.expected),
+    actual: element.styles[rule.property] ?? null,
+    severity: rule.severity,
+    category: rule.category,
+    description: rule.description,
+    element: element.identity,
+  }
+
+  if (!comparator) {
+    return {
+      ...baseResult,
+      passed: false,
+      actual: actualValue,
+    }
+  }
+
+  const comparison = comparator(actualValue, rule.expected)
+  return {
+    ...baseResult,
+    passed: comparison.passed,
+    actual: actualValue,
+  }
+}
+
+function serializeExpected(expected: unknown): string {
+  if (typeof expected === "string") return expected
+  if (typeof expected === "number") return String(expected)
+  if (expected instanceof RegExp) return expected.source
+  if (Array.isArray(expected)) return expected.join(", ")
+  if (typeof expected === "object" && expected !== null) {
+    return JSON.stringify(expected)
+  }
+  return String(expected)
 }

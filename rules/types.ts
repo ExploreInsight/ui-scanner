@@ -3,16 +3,22 @@ export type RuleCategory =
   | "spacing"
   | "border-radius"
   | "colors"
-  | "component";
+  | "component"
+  | "layout";
+
+export type RuleOperator = "exact" | "regex" | "range" | "oneOf" | "exists";
+
+export type RuleSeverity = "error" | "warning" | "info";
 
 export interface DesignRule {
   id: string;
   category: RuleCategory;
   property: string;
   selector: string;
-  expected: string | RegExp;
+  operator: RuleOperator;
+  expected: unknown;
   tolerance?: number;
-  severity: "error" | "warning" | "info";
+  severity: RuleSeverity;
   description: string;
 }
 
@@ -52,7 +58,7 @@ export interface DriftResult {
   property: string;
   expected: string;
   actual: string | null;
-  severity: "error" | "warning" | "info";
+  severity: RuleSeverity;
   category: RuleCategory;
   description: string;
   element: ElementIdentity | null;

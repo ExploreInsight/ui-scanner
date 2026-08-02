@@ -8,6 +8,7 @@ const FIELD_NAMES = new Set([
   "category",
   "property",
   "selector",
+  "operator",
   "expected",
   "tolerance",
   "severity",

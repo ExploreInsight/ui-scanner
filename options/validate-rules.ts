@@ -1,6 +1,10 @@
 // ** import types
-import type { DesignRule, RuleCategory } from "../rules/types"
-export type { RuleCategory }
+import type { DesignRule, RuleCategory, RuleOperator } from "../rules/types"
+export type { RuleCategory, RuleOperator }
+
+// ** import lib
+import { isRuleOperator } from "../rules/comparator-registry"
+import { migrateRule } from "../rules/migrate-rule"
 
 // ** import constants
 export const RULE_CATEGORIES: RuleCategory[] = [
@@ -9,6 +13,7 @@ export const RULE_CATEGORIES: RuleCategory[] = [
   "border-radius",
   "colors",
   "component",
+  "layout",
 ]
 
 export const RULE_SEVERITIES: DesignRule["severity"][] = [
@@ -22,6 +27,7 @@ export const RULE_REQUIRED_FIELDS = [
   "category",
   "property",
   "selector",
+  "operator",
   "expected",
   "severity",
 ] as const
@@ -37,8 +43,6 @@ export interface ValidationResult {
   errors: ValidationError[]
 }
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
 export function isValidCategory(value: unknown): value is RuleCategory {
   return typeof value === "string" && RULE_CATEGORIES.includes(value as RuleCategory)
 }
@@ -47,11 +51,8 @@ export function isValidSeverity(value: unknown): value is DesignRule["severity"]
   return typeof value === "string" && RULE_SEVERITIES.includes(value as DesignRule["severity"])
 }
 
-export function coerceExpected(value: unknown): string | RegExp | null {
-  if (typeof value === "number") return String(value)
-  if (typeof value === "string") return value
-  if (value instanceof RegExp) return value
-  return null
+export function isValidOperator(value: unknown): value is RuleOperator {
+  return isRuleOperator(value)
 }
 
 export function isValidRuleShape(rule: unknown): rule is Partial<DesignRule> {
@@ -96,12 +97,11 @@ export function validateRules(rawRules: unknown[]): ValidationResult {
       errors.push({ ruleId, field: "selector", message: "selector must be a non-empty string" })
     }
 
-    const expected = coerceExpected(raw.expected)
-    if (expected === null) {
+    if (typeof raw.operator !== "undefined" && !isValidOperator(raw.operator)) {
       errors.push({
         ruleId,
-        field: "expected",
-        message: "expected must be a string or number",
+        field: "operator",
+        message: `operator must be one of: exact, regex, range, oneOf, exists`,
       })
     }
 
@@ -124,32 +124,9 @@ export function validateRules(rawRules: unknown[]): ValidationResult {
       })
     }
 
-    const hasAllRequired =
-      typeof id === "string" &&
-      id.length > 0 &&
-      isValidCategory(raw.category) &&
-      typeof raw.property === "string" &&
-      raw.property.length > 0 &&
-      typeof raw.selector === "string" &&
-      raw.selector.length > 0 &&
-      expected !== null &&
-      isValidSeverity(raw.severity) &&
-      typeof raw.description === "string" &&
-      raw.description.length > 0
-
-    if (hasAllRequired && typeof id === "string") {
-      const rule: DesignRule = {
-        id,
-        category: raw.category as RuleCategory,
-        property: raw.property as string,
-        selector: raw.selector as string,
-        expected: expected as string,
-        tolerance:
-          typeof raw.tolerance === "number" ? raw.tolerance : undefined,
-        severity: raw.severity as DesignRule["severity"],
-        description: raw.description as string,
-      }
-      rules.push(rule)
+    const result = migrateRule(raw)
+    if (result && typeof id === "string" && id.length > 0 && !seenIds.has(id)) {
+      rules.push(result.rule)
     }
   })
 
@@ -160,10 +137,21 @@ export function summarizeRules(rules: DesignRule[]): string {
   if (rules.length === 0) return "No rules"
   const parts: string[] = []
   for (const r of rules.slice(0, 5)) {
-    const expected =
-      typeof r.expected === "string" ? r.expected : r.expected.source
-    parts.push(`${r.id}: ${r.selector} { ${r.property}: ${expected} }`)
+    const expected = formatExpected(r.expected)
+    parts.push(
+      `${r.id} [${r.operator}]: ${r.selector} { ${r.property}: ${expected} }`,
+    )
   }
-  const more = rules.length > 5 ? ` (+${rules.length - 5} more)` : ""
+  const more = rules.length > 5 ? " (+" + (rules.length - 5) + " more)" : ""
   return parts.join("\n") + more
+}
+
+function formatExpected(expected: unknown): string {
+  if (typeof expected === "string") return expected
+  if (typeof expected === "number") return String(expected)
+  if (expected instanceof RegExp) return expected.source
+  if (Array.isArray(expected)) return `[${expected.join(", ")}]`
+  if (expected === undefined || expected === null) return "(none)"
+  if (typeof expected === "object") return JSON.stringify(expected)
+  return String(expected)
 }

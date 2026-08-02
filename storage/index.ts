@@ -1,6 +1,9 @@
 // ** import types
 import type { DesignRule } from "../rules/types"
 
+// ** import lib
+import { migrateRules } from "../rules/migrate-rule"
+
 // ** import constants
 import { DEFAULT_RULES } from "../rules/default-rules"
 
@@ -18,9 +21,12 @@ export interface RuleSet {
 export async function loadActiveRules(): Promise<RuleSet> {
   try {
     const result = await chrome.storage.local.get(STORAGE_KEYS.USER_RULES)
-    const userRules = result[STORAGE_KEYS.USER_RULES] as DesignRule[] | undefined
-    if (Array.isArray(userRules) && userRules.length > 0) {
-      return { source: "user", rules: userRules }
+    const rawRules = result[STORAGE_KEYS.USER_RULES] as unknown
+    if (Array.isArray(rawRules) && rawRules.length > 0) {
+      const migrated = migrateRules(rawRules)
+      if (migrated.length > 0) {
+        return { source: "user", rules: migrated }
+      }
     }
   } catch {
     // fall through to defaults

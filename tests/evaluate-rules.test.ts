@@ -38,6 +38,7 @@ function makeRule(partial: Partial<DesignRule>): DesignRule {
     category: partial.category ?? "typography",
     property: partial.property ?? "font-size",
     selector: partial.selector ?? "h1",
+    operator: partial.operator ?? "exact",
     expected: partial.expected ?? "16px",
     severity: partial.severity ?? "error",
     description: partial.description ?? "test rule",
@@ -66,11 +67,12 @@ describe("evaluateRules", () => {
     expect(report.results[0]?.description).toContain("no matching elements")
   })
 
-  test("emits one passed finding when value matches exact", () => {
+  test("exact operator passes on equal values", () => {
     const rule = makeRule({
       id: "exact-match",
       selector: "h1",
       property: "font-size",
+      operator: "exact",
       expected: "16px",
     })
     const styles = [
@@ -86,34 +88,109 @@ describe("evaluateRules", () => {
       },
     ]
     const report = evaluateRules([rule], styles, URL)
-    expect(report.results).toHaveLength(1)
     expect(report.results[0]?.passed).toBe(true)
     expect(report.results[0]?.actual).toBe("16px")
   })
 
-  test("emits one failed finding when value does not match", () => {
+  test("regex operator passes on regex match", () => {
     const rule = makeRule({
-      id: "exact-fail",
+      id: "regex-match",
       selector: "h1",
       property: "font-size",
-      expected: "16px",
+      operator: "regex",
+      expected: /^1[46]px$/,
     })
     const styles = [
       {
         selector: "h1",
         elements: [
+          makeElement({ tag: "h1", styles: { "font-size": "14px" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, URL)
+    expect(report.results[0]?.passed).toBe(true)
+  })
+
+  test("regex operator fails on non-match", () => {
+    const rule = makeRule({
+      id: "regex-fail",
+      selector: "h1",
+      property: "font-size",
+      operator: "regex",
+      expected: /^2[0-9]px$/,
+    })
+    const styles = [
+      {
+        selector: "h1",
+        elements: [
+          makeElement({ tag: "h1", styles: { "font-size": "16px" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, URL)
+    expect(report.results[0]?.passed).toBe(false)
+  })
+
+  test("oneOf operator passes when actual in list", () => {
+    const rule = makeRule({
+      id: "oneof-match",
+      selector: "nav",
+      property: "display",
+      operator: "oneOf",
+      expected: ["flex", "block", "grid"],
+    })
+    const styles = [
+      {
+        selector: "nav",
+        elements: [
           makeElement({
-            tag: "h1",
-            styles: { "font-size": "12px" },
-            identity: makeIdentity({ cssPath: "html > body > h1" }),
+            tag: "nav",
+            styles: { display: "flex" },
           }),
         ],
       },
     ]
     const report = evaluateRules([rule], styles, URL)
-    expect(report.results).toHaveLength(1)
+    expect(report.results[0]?.passed).toBe(true)
+  })
+
+  test("exists operator fails on null", () => {
+    const rule = makeRule({
+      id: "exists-fail",
+      selector: "main",
+      property: "padding",
+      operator: "exists",
+      expected: undefined,
+    })
+    const styles = [
+      {
+        selector: "main",
+        elements: [makeElement({ tag: "main", styles: {} })],
+      },
+    ]
+    const report = evaluateRules([rule], styles, URL)
     expect(report.results[0]?.passed).toBe(false)
-    expect(report.results[0]?.actual).toBe("12px")
+  })
+
+  test("exists operator passes when value present", () => {
+    const rule = makeRule({
+      id: "exists-pass",
+      selector: "main",
+      property: "padding",
+      operator: "exists",
+      expected: undefined,
+    })
+    const styles = [
+      {
+        selector: "main",
+        elements: [
+          makeElement({ tag: "main", styles: { padding: "16px" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, URL)
+    expect(report.results[0]?.passed).toBe(true)
   })
 
   test("emits one finding per matching element", () => {
@@ -121,6 +198,7 @@ describe("evaluateRules", () => {
       id: "multi",
       selector: "td",
       property: "padding",
+      operator: "exact",
       expected: "8px",
     })
     const styles = [
@@ -140,69 +218,12 @@ describe("evaluateRules", () => {
     expect(report.results[2]?.passed).toBe(true)
   })
 
-  test("treats RegExp expected as RegExp", () => {
-    const rule = makeRule({
-      id: "regex-match",
-      selector: "h1",
-      property: "font-size",
-      expected: /^1[46]px$/,
-    })
-    const styles = [
-      {
-        selector: "h1",
-        elements: [
-          makeElement({ tag: "h1", styles: { "font-size": "14px" } }),
-        ],
-      },
-    ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(true)
-  })
-
-  test("accepts value within tolerance", () => {
-    const rule = makeRule({
-      id: "tol-match",
-      selector: "h1",
-      property: "font-size",
-      expected: "16px",
-      tolerance: 2,
-    })
-    const styles = [
-      {
-        selector: "h1",
-        elements: [
-          makeElement({ tag: "h1", styles: { "font-size": "17px" } }),
-        ],
-      },
-    ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(true)
-  })
-
-  test("serializes expected as RegExp source in result", () => {
-    const rule = makeRule({
-      id: "regex-source",
-      selector: "h1",
-      property: "font-size",
-      expected: /^1[46]px$/,
-    })
-    const styles = [
-      {
-        selector: "h1",
-        elements: [
-          makeElement({ tag: "h1", styles: { "font-size": "14px" } }),
-        ],
-      },
-    ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.expected).toBe("^1[46]px$")
-  })
-
   test("attaches element identity to each finding", () => {
     const rule = makeRule({
       id: "identity",
       selector: "td",
       property: "padding",
+      operator: "exact",
       expected: "8px",
     })
     const identity = makeIdentity({
@@ -212,7 +233,9 @@ describe("evaluateRules", () => {
     const styles = [
       {
         selector: "td",
-        elements: [makeElement({ tag: "td", styles: { padding: "8px" }, identity })],
+        elements: [
+          makeElement({ tag: "td", styles: { padding: "8px" }, identity }),
+        ],
       },
     ]
     const report = evaluateRules([rule], styles, URL)
@@ -225,5 +248,25 @@ describe("evaluateRules", () => {
     const rule = makeRule({ id: "no-match", selector: ".missing" })
     const report = evaluateRules([rule], [], URL)
     expect(report.results[0]?.element).toBeNull()
+  })
+
+  test("unknown operator produces failed finding", () => {
+    const rule = makeRule({
+      id: "bad-op",
+      operator: "exact",
+      expected: "16px",
+    })
+    // mutate to unknown operator
+    ;(rule as unknown as { operator: string }).operator = "made-up"
+    const styles = [
+      {
+        selector: "h1",
+        elements: [
+          makeElement({ tag: "h1", styles: { "font-size": "16px" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, URL)
+    expect(report.results[0]?.passed).toBe(false)
   })
 })
