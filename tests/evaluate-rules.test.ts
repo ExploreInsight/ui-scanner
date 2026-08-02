@@ -1,12 +1,36 @@
 import { describe, expect, test } from "bun:test"
 
 // ** import types
-import type { DesignRule } from "../rules/types"
+import type { DesignRule, ElementIdentity, ElementStyles } from "../rules/types"
 
 // ** import lib
 import { evaluateRules } from "../rules/evaluate-rules"
 
 const URL = "https://example.com/test"
+
+function makeIdentity(overrides: Partial<ElementIdentity> = {}): ElementIdentity {
+  return {
+    scanId: overrides.scanId ?? `scan-${Math.random().toString(36).slice(2, 8)}`,
+    tagName: overrides.tagName ?? "h1",
+    cssPath: overrides.cssPath ?? "html > body > h1",
+    id: overrides.id ?? null,
+    classNames: overrides.classNames ?? [],
+    textPreview: overrides.textPreview ?? null,
+    bounds: overrides.bounds ?? { x: 0, y: 0, width: 0, height: 0 },
+  }
+}
+
+function makeElement(
+  partial: Partial<ElementStyles> & { styles: Record<string, string> },
+): ElementStyles {
+  return {
+    tag: partial.tag ?? "h1",
+    className: partial.className ?? "",
+    styles: partial.styles,
+    index: partial.index ?? 0,
+    identity: partial.identity ?? null,
+  }
+}
 
 function makeRule(partial: Partial<DesignRule>): DesignRule {
   return {
@@ -53,12 +77,11 @@ describe("evaluateRules", () => {
       {
         selector: "h1",
         elements: [
-          {
+          makeElement({
             tag: "h1",
-            className: "",
             styles: { "font-size": "16px" },
-            index: 0,
-          },
+            identity: makeIdentity({ cssPath: "html > body > h1" }),
+          }),
         ],
       },
     ]
@@ -79,12 +102,11 @@ describe("evaluateRules", () => {
       {
         selector: "h1",
         elements: [
-          {
+          makeElement({
             tag: "h1",
-            className: "",
             styles: { "font-size": "12px" },
-            index: 0,
-          },
+            identity: makeIdentity({ cssPath: "html > body > h1" }),
+          }),
         ],
       },
     ]
@@ -105,9 +127,9 @@ describe("evaluateRules", () => {
       {
         selector: "td",
         elements: [
-          { tag: "td", className: "", styles: { padding: "8px" }, index: 0 },
-          { tag: "td", className: "", styles: { padding: "0px" }, index: 1 },
-          { tag: "td", className: "", styles: { padding: "8px" }, index: 2 },
+          makeElement({ tag: "td", styles: { padding: "8px" }, index: 0 }),
+          makeElement({ tag: "td", styles: { padding: "0px" }, index: 1 }),
+          makeElement({ tag: "td", styles: { padding: "8px" }, index: 2 }),
         ],
       },
     ]
@@ -129,7 +151,7 @@ describe("evaluateRules", () => {
       {
         selector: "h1",
         elements: [
-          { tag: "h1", className: "", styles: { "font-size": "14px" }, index: 0 },
+          makeElement({ tag: "h1", styles: { "font-size": "14px" } }),
         ],
       },
     ]
@@ -149,7 +171,7 @@ describe("evaluateRules", () => {
       {
         selector: "h1",
         elements: [
-          { tag: "h1", className: "", styles: { "font-size": "17px" }, index: 0 },
+          makeElement({ tag: "h1", styles: { "font-size": "17px" } }),
         ],
       },
     ]
@@ -168,11 +190,40 @@ describe("evaluateRules", () => {
       {
         selector: "h1",
         elements: [
-          { tag: "h1", className: "", styles: { "font-size": "14px" }, index: 0 },
+          makeElement({ tag: "h1", styles: { "font-size": "14px" } }),
         ],
       },
     ]
     const report = evaluateRules([rule], styles, URL)
     expect(report.results[0]?.expected).toBe("^1[46]px$")
+  })
+
+  test("attaches element identity to each finding", () => {
+    const rule = makeRule({
+      id: "identity",
+      selector: "td",
+      property: "padding",
+      expected: "8px",
+    })
+    const identity = makeIdentity({
+      scanId: "ua-1-abc123",
+      cssPath: "html > body > table > tr:nth-of-type(1) > td:nth-of-type(1)",
+    })
+    const styles = [
+      {
+        selector: "td",
+        elements: [makeElement({ tag: "td", styles: { padding: "8px" }, identity })],
+      },
+    ]
+    const report = evaluateRules([rule], styles, URL)
+    const result = report.results[0]
+    expect(result?.element).toEqual(identity)
+    expect(result?.selector).toBe("td")
+  })
+
+  test("no-matching-elements finding has null element", () => {
+    const rule = makeRule({ id: "no-match", selector: ".missing" })
+    const report = evaluateRules([rule], [], URL)
+    expect(report.results[0]?.element).toBeNull()
   })
 })

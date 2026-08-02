@@ -31,6 +31,7 @@ export function evaluateRules(
         severity: rule.severity,
         category: rule.category,
         description: `${rule.description} — no matching elements found for selector`,
+        element: null,
       })
       continue
     }
@@ -44,16 +45,18 @@ export function evaluateRules(
         tolerance: rule.tolerance,
       })
 
+      const scanId = element.identity?.scanId
       results.push({
-        ruleId: `${rule.id}[${element.index}]`,
+        ruleId: scanId ? `${rule.id}[${scanId}]` : `${rule.id}[${element.index}]`,
         passed,
-        selector: `${rule.selector} (${element.tag}${element.index > 0 ? `:nth-child(${element.index + 1})` : ""})`,
+        selector: rule.selector,
         property: rule.property,
         expected: rule.expected instanceof RegExp ? rule.expected.source : rule.expected,
         actual: actualValue,
         severity: rule.severity,
         category: rule.category,
         description: rule.description,
+        element: element.identity,
       })
     }
   }

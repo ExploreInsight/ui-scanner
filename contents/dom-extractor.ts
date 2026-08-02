@@ -1,11 +1,24 @@
 // ** import types
 import type { ExtractedStyles, ElementStyles } from "./types"
 
+// ** import lib
+import {
+  attachScanId,
+  captureIdentity,
+  makeScanId,
+} from "./element-identity"
+
+export interface ExtractionResult {
+  extracted: ExtractedStyles[]
+  scannedElements: Element[]
+}
+
 export function extractStyles(
   selectors: string[],
   properties: string[],
-): ExtractedStyles[] {
-  const results: ExtractedStyles[] = []
+): ExtractionResult {
+  const extracted: ExtractedStyles[] = []
+  const scannedElements: Element[] = []
 
   for (const selector of selectors) {
     let elements: NodeListOf<Element>
@@ -13,13 +26,17 @@ export function extractStyles(
     try {
       elements = document.querySelectorAll(selector)
     } catch {
-      results.push({ selector, elements: [] })
+      extracted.push({ selector, elements: [] })
       continue
     }
 
     const elementStyles: ElementStyles[] = []
 
     elements.forEach((el, index) => {
+      const scanId = makeScanId()
+      attachScanId(el, scanId)
+      scannedElements.push(el)
+
       const computed = window.getComputedStyle(el)
       const styles: Record<string, string> = {}
 
@@ -32,11 +49,12 @@ export function extractStyles(
         className: el.className?.toString() || "",
         styles,
         index,
+        identity: captureIdentity(el, scanId),
       })
     })
 
-    results.push({ selector, elements: elementStyles })
+    extracted.push({ selector, elements: elementStyles })
   }
 
-  return results
+  return { extracted, scannedElements }
 }

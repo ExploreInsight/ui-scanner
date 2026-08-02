@@ -173,7 +173,9 @@ function IndexPopup() {
                   }`}
                 >
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-mono text-xs text-blue-400">{result.selector}</span>
+                    <span className="font-mono text-xs text-blue-400 truncate" title={result.element?.cssPath ?? result.selector}>
+                      {result.element?.cssPath ?? result.selector}
+                    </span>
                     <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-gray-700 text-gray-300">
                       {result.severity}
                     </span>

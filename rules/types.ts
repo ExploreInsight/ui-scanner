@@ -16,6 +16,29 @@ export interface DesignRule {
   description: string;
 }
 
+export interface ElementIdentity {
+  scanId: string;
+  tagName: string;
+  cssPath: string | null;
+  id: string | null;
+  classNames: string[];
+  textPreview: string | null;
+  bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
+export interface ElementStyles {
+  tag: string;
+  className: string;
+  styles: Record<string, string>;
+  index: number;
+  identity: ElementIdentity | null;
+}
+
 export interface DriftReport {
   url: string;
   timestamp: number;
@@ -32,4 +55,5 @@ export interface DriftResult {
   severity: "error" | "warning" | "info";
   category: RuleCategory;
   description: string;
+  element: ElementIdentity | null;
 }

@@ -1,16 +1,16 @@
 // ** import types
-import type { DesignRule, RuleCategory } from "../rules/types"
+import type {
+  DesignRule,
+  RuleCategory,
+  ElementIdentity,
+  ElementStyles,
+} from "../rules/types"
+
+export type { ElementIdentity, ElementStyles }
 
 export interface ExtractedStyles {
   selector: string;
   elements: ElementStyles[];
-}
-
-export interface ElementStyles {
-  tag: string;
-  className: string;
-  styles: Record<string, string>;
-  index: number;
 }
 
 // ─── Wire format ──────────────────────────────────────────────────────

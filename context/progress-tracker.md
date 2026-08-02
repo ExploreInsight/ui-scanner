@@ -73,7 +73,63 @@ _None_
 
 ## Next Up
 
-- V2.2 — Stable element identity (scan ID, real CSS path, cleanup)
+- V2.3 — Rule Schema V2 (operators, comparator registry, normalizer, V1 migration)
+
+## V2.2 — Stable Element Identity ✅ COMPLETE
+
+What landed:
+
+- `rules/types.ts` — new `ElementIdentity` interface
+  (scanId, tagName, cssPath, id, classNames, textPreview,
+  bounds). `ElementStyles.identity: ElementIdentity | null`.
+  `DriftResult.element: ElementIdentity | null`.
+- `contents/types.ts` — re-exports `ElementIdentity` and
+  `ElementStyles` from `rules/types.ts` so both modules share
+  one definition.
+- `contents/element-identity.ts` — new module:
+  - `makeScanId()` — unique `ua-{counter}-{random}` ID
+  - `attachScanId(el, scanId)` / `clearScanIds(elements)`
+    — temporary `data-ui-audit-scan-id` attribute lifecycle
+  - `generateCssPath(el)` — walks up to documentElement,
+    prefers `#id` when present, otherwise uses
+    `:nth-of-type(n)` only when sibling count > 1, else
+    bare tag. Always walks the full path so the result is
+    unambiguous.
+  - `captureIdentity(el, scanId)` — bounds, classes, id,
+    textPreview (truncated to 50 chars)
+- `contents/dom-extractor.ts` — return shape changed to
+  `ExtractionResult { extracted, scannedElements }`.
+  Each matched element gets a scan ID attribute attached
+  and its identity captured into `ElementStyles.identity`.
+- `contents/index.ts` — collects scanned elements, calls
+  `clearScanIds(scannedElements)` in `finally` so the
+  attribute is always removed (success or error).
+- `rules/evaluate-rules.ts` — drops the fake
+  `nth-child` suffix from `result.selector` (was based on
+  query index, wrong for duplicate selectors). Selector is
+  now just the rule selector. `result.element` carries the
+  full identity. `ruleId` uses scanId when available.
+- `popup/index.tsx` — renders `result.element?.cssPath`
+  when present, falls back to `result.selector` for
+  no-match findings.
+
+Tests added (53 total, all pass):
+
+- `tests/element-identity.test.ts` (17 tests, uses
+  happy-dom): scanId format + uniqueness, attach/clear
+  attributes, CSS path generation (disconnected → null,
+  full path with id, :nth-of-type when >1 siblings,
+  bare tag when unique, id preference over nth-of-type,
+  id escaping), captureIdentity (tagName, classes, id,
+  null id, null textPreview, 50-char truncation, numeric
+  bounds).
+- `tests/evaluate-rules.test.ts` updated (10 tests): now
+  passes identity into ElementStyles. New tests confirm
+  identity attaches per finding, and no-match findings
+  have `element: null`.
+
+Verification: `bun run check` — typecheck clean, 53/53
+tests pass, plasmo build green.
 
 ## V2.1 — Move Evaluation Into Content Scanner ✅ COMPLETE
 
