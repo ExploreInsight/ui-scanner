@@ -21,6 +21,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "happy-dom": "^20.11.1",
+    "react-grab": "^0.1.50",
     "tailwindcss": "^4.3.3"
   },
   "peerDependencies": {
@@ -32,5 +33,9 @@
   },
   "manifest": {
     "permissions": ["activeTab", "storage"]
-  }
+  },
+  "workspaces": [
+    "packages/*",
+    "tests/fixtures/react-app"
+  ]
 }

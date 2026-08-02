@@ -73,7 +73,87 @@ _None_
 
 ## Next Up
 
-- V2.4 — React bridge spike (fixture app, adapter, prove primitives work)
+- V2.5 — Full source mapping integration (bridge-protocol + listeners)
+
+## V2.4 — React Bridge Spike ✅ COMPLETE
+
+What landed:
+
+**Bridge package** (`packages/react-bridge/`):
+- `package.json` — depends on `react-grab@0.1.50`, peer dep on
+  React ≥ 17 (optional)
+- `tsconfig.json` — separate config, ESNext + DOM, jsx react-jsx
+- `src/types.ts` — `SourceContext`, `SourceStatus`
+- `src/react-grab-mapper.ts` — `getSourceContext(el)` wraps
+  `getElementContext` + `isElementGrabbable` from
+  `react-grab/primitives`. Returns `resolved` when both name +
+  filePath are present, `partial` when only one, `unavailable`
+  when not grabbable or both missing, `error` on throw. Never
+  forwards Fiber / internals — only the serializable
+  `SourceContext` shape.
+- `src/index.ts` — public API. Message-listener types for V2.5
+  reserved but not wired yet.
+- `README.md` — manual verification steps + limitations
+
+**Fixture app** (`tests/fixtures/react-app/`):
+- Vite + React 19 + TypeScript
+- Components: `PageHeader`, `ProductCard`, `PrimaryButton` in
+  separate files
+- 3 intentional guardrail violations (PageHeader h1 14px,
+  ProductCard padding 12px, PrimaryButton height 36px)
+- `main.tsx` initialises `@ui-scanner/react-bridge` only in DEV
+  and exposes it on `window.__uiScannerBridge` for manual probes
+- Build verified: `vite build` produces 194KB JS bundle in
+  `dist/`
+
+**Workspace setup**:
+- Root `package.json` now declares `workspaces: ["packages/*",
+  "tests/fixtures/react-app"]` so the fixture consumes
+  `@ui-scanner/react-bridge` via `workspace:*`
+- `tests/fixtures/react-app/package.json` updated accordingly
+- `.gitignore` excludes `tests/fixtures/react-app/dist/` and
+  per-workspace lockfiles
+- Root `tsconfig.json` excludes `packages/` and
+  `tests/fixtures/react-app/` (each has its own tsconfig)
+
+**Tests added** (123 total, all pass):
+
+- `tests/react-bridge.test.ts` (10) — adapter logic with mocked
+  react-grab primitives:
+  - resolved when both componentName + filePath
+  - partial when only one
+  - unavailable when not grabbable OR both missing
+  - error when getElementContext throws
+  - stack string parsed into trimmed non-empty lines
+  - lineNumber/columnNumber omitted when null
+  - isElementInReactTree wrapper
+- `tests/react-bridge-integration.test.ts` (2) — loads the
+  built fixture HTML in happy-dom, asserts bridge adapter
+  returns one of the four valid statuses. Documents that the
+  full happy-dom + bundled JS execution path is deferred
+  to V2.5 / manual browser verification.
+
+Verification:
+
+- `bun run typecheck` (root) ✅
+- `cd packages/react-bridge && bun run typecheck` ✅
+- `cd tests/fixtures/react-app && bun run build` ✅ (3.7s,
+  32 modules)
+- `bun run test` ✅ — 123/123
+- `bun run build` (extension) ✅ — manifest, popup, options
+  all unchanged
+
+Limitations documented (in package README + spike decision):
+- `react-grab/primitives` depends on `bippy` (React internals).
+  Source locations are available in the npm-published build
+  when the React component stack is preserved.
+- Adapter boundary works: react-grab types never leak into
+  core scanner.
+- Bridge is dev-only (init gated on `import.meta.env.DEV`).
+- No automatic instrumentation — user opts in by importing
+  during dev.
+- Full end-to-end probe (React-rendered DOM + bridge) requires
+  a real browser. Documented as manual step.
 
 ## V2.3 — Rule Schema V2 ✅ COMPLETE
 

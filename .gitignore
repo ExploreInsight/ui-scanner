@@ -6,6 +6,13 @@ build/
 popup/tailwind.out.css
 options/tailwind.out.css
 
+# Fixture React app build output
+tests/fixtures/react-app/dist/
+
+# Bun lockfiles inside workspace packages (root lockfile is the source of truth)
+packages/*/bun.lock
+tests/fixtures/react-app/bun.lock
+
 # opencode runtime files (keep only skills/ directory)
 .opencode/.gitignore
 .opencode/package.json

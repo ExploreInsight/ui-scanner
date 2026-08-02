@@ -42,6 +42,8 @@
     "build",
     ".plasmo/cache",
     ".plasmo/static",
-    ".plasmo/gen-assets"
+    ".plasmo/gen-assets",
+    "packages",
+    "tests/fixtures/react-app"
   ]
 }
