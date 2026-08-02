@@ -1,14 +1,13 @@
 // ** import types
 import type { DriftReport } from "../rules/types"
-import type { ExtractedStyles } from "../contents/types"
 
 // ** import lib
-import { evaluateRules } from "../rules/evaluate-rules"
 import { loadActiveRules } from "../storage"
 import { formatMarkdown } from "../report/format-markdown"
 import { formatPrompt } from "../report/format-prompt"
 import { formatRaw } from "../report/format-raw"
 import { copyToClipboard } from "../report/clipboard"
+import { ruleToWire } from "../contents/types"
 
 // ** import styles
 import "./tailwind.out.css"
@@ -37,23 +36,18 @@ function IndexPopup() {
       const tabId = tabs[0]?.id
       if (!tabId) throw new Error("No active tab found")
 
-      const selectors = active.rules.map((r) => r.selector)
-      const properties = [...new Set(active.rules.map((r) => r.property))]
-
       const response = await chrome.tabs.sendMessage(tabId, {
-        type: "EXTRACT_STYLES",
-        selectors: [...new Set(selectors)],
-        properties,
+        type: "SCAN_PAGE",
+        rules: active.rules.map(ruleToWire),
       })
 
-      if (!response || !response.styles) {
-        throw new Error("No response from content script. Is the extension active on this page?")
+      if (!response || !response.report) {
+        throw new Error(
+          "No response from content script. Is the extension active on this page?",
+        )
       }
 
-      const styles = response.styles as ExtractedStyles[]
-      const tabUrl = tabs[0]?.url ?? ""
-      const result = evaluateRules(active.rules, styles, tabUrl)
-      setReport(result)
+      setReport(response.report)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Scan failed")
     } finally {

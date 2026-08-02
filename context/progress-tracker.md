@@ -73,7 +73,50 @@ _None_
 
 ## Next Up
 
-- V2.1 — Move evaluation into content scanner
+- V2.2 — Stable element identity (scan ID, real CSS path, cleanup)
+
+## V2.1 — Move Evaluation Into Content Scanner ✅ COMPLETE
+
+What landed:
+
+- `contents/types.ts` — wire format: `WireExpected` (string |
+  `{__regex, source, flags}`), `WireRule`, `ScanPageRequest`,
+  `ScanPageResponse`. Helpers `isWireRegex`, `serializeExpected`,
+  `deserializeExpected`, `ruleToWire`, `wireToRule`.
+- `contents/index.ts` — single `SCAN_PAGE` handler. Derives
+  selector + property lists from rules, runs `extractStyles` then
+  `evaluateRules` (now in the content script, with real DOM and
+  `window.location.href` as the URL). Returns `DriftReport`.
+  Wraps in try/catch so a thrown error returns an empty report
+  with `error` field instead of an unhandled rejection.
+- `popup/index.tsx` — stops importing `evaluateRules` and
+  `ExtractedStyles`. Sends `SCAN_PAGE` with rules mapped through
+  `ruleToWire`. Receives `DriftReport` directly from the content
+  script; uses `report.url` instead of `tabs[0]?.url`.
+
+Why a wire format: `chrome.tabs.sendMessage` uses structured
+clone, which drops `RegExp` instances. Without serialization,
+default rules with `expected: /regex/` would round-trip as
+`{}` and break `compareValues` (it relies on `instanceof RegExp`
+for the `i` / `g` / `m` flags). The serializer reconstructs
+`new RegExp(source, flags)` on receive, so flags are preserved.
+
+`rules/evaluate-rules.ts`, `rules/compare.ts`, `rules/types.ts`
+unchanged. `DriftReport` / `DriftResult` shapes unchanged.
+
+Tests added (35 total, all pass):
+
+- `tests/evaluate-rules.test.ts` — 8 tests on the pure
+  evaluator: empty rules, no-match → failed finding,
+  exact pass/fail, multi-element per rule, RegExp expected,
+  tolerance, expected serialized as RegExp source.
+- `tests/serialize-rule.test.ts` — 12 tests: `isWireRegex`
+  guard, round-trip of string expected, RegExp with flags
+  preserved (including `/i` case-insensitive), no-flags RegExp,
+  rule with/without tolerance.
+
+Verification: `bun run check` green
+(typecheck clean, 35/35 tests pass, plasmo build green).
 
 ## V2.0 — Baseline Hardening ✅ COMPLETE
 
