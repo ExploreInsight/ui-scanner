@@ -1,6 +1,3 @@
-// ** import types
-import type { DesignRule } from "../../rules/types"
-
 export interface ParseResult {
   rawRules: unknown[]
   parseError?: string
@@ -27,22 +24,24 @@ export function parseMarkdownRules(text: string): ParseResult {
     if (line.length === 0) continue
 
     const heading = /^###\s+(.+?)\s*$/.exec(line)
-    if (heading) {
+    if (heading && heading[1]) {
       currentId = heading[1].trim()
-      if (!rules[currentId]) rules[currentId] = {}
+      const bucket = rules[currentId]
+      if (!bucket) rules[currentId] = {}
       continue
     }
 
     if (currentId === null) continue
 
     const kv = /^([a-zA-Z][\w-]*)\s*:\s*(.*)$/.exec(line)
-    if (!kv) continue
+    if (!kv || !kv[1] || kv[2] === undefined) continue
 
     const key = kv[1].toLowerCase()
     if (!FIELD_NAMES.has(key)) continue
 
     const value = kv[2].trim()
-    rules[currentId][key] = coerceValue(value)
+    const bucket = rules[currentId]
+    if (bucket) bucket[key] = coerceValue(value)
   }
 
   const rawRules: unknown[] = []

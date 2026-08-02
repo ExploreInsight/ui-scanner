@@ -1,6 +1,3 @@
-// ** import types
-import type { DesignRule } from "../../rules/types"
-
 export interface ParseResult {
   rawRules: unknown[]
   parseError?: string

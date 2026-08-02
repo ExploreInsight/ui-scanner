@@ -5,8 +5,8 @@ export interface CompareOptions {
 }
 
 function parsePxValue(value: string): number | null {
-  const match = value.match(/^(-?\d+\.?\d*)px$/);
-  return match ? parseFloat(match[1]) : null;
+  const match = value.match(/^(-?\d+\.?\d*)px$/)
+  return match && match[1] !== undefined ? parseFloat(match[1]) : null
 }
 
 function compareExact(expected: string, actual: string | null): boolean {

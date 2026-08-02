@@ -1,7 +1,8 @@
 {
   "compilerOptions": {
     "lib": [
-      "ESNext"
+      "ESNext",
+      "DOM"
     ],
     "target": "ESNext",
     "module": "Preserve",
@@ -19,9 +20,28 @@
     "noImplicitOverride": true,
     "noUnusedLocals": false,
     "noUnusedParameters": false,
-    "noPropertyAccessFromIndexSignature": false
+    "noPropertyAccessFromIndexSignature": false,
+    "types": [
+      "chrome",
+      "bun"
+    ]
   },
   "include": [
-    ".plasmo/index.d.ts"
+    ".plasmo/index.d.ts",
+    "contents/**/*.ts",
+    "rules/**/*.ts",
+    "report/**/*.ts",
+    "storage/**/*.ts",
+    "popup/**/*.tsx",
+    "options/**/*.ts",
+    "options/**/*.tsx",
+    "tests/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "build",
+    ".plasmo/cache",
+    ".plasmo/static",
+    ".plasmo/gen-assets"
   ]
 }

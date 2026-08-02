@@ -1,5 +1,5 @@
 // ** import types
-import type { DesignRule, RuleCategory } from "../../rules/types"
+import type { DesignRule, RuleCategory } from "../rules/types"
 export type { RuleCategory }
 
 // ** import constants

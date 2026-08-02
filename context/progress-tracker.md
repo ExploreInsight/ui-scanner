@@ -10,7 +10,9 @@ Phase 1 — MVP ✅ **COMPLETE**
 
 ## Current Goal
 
-Phase 2 — feature spec + implementation.
+V2 — React-Aware Guardrail Audit (branch `v2`)
+
+**Spec**: [v2-react-aware-guardrail-audit-spec.md](features/v2-react-aware-guardrail-audit-spec.md)
 
 ## Plan
 
@@ -71,15 +73,49 @@ _None_
 
 ## Next Up
 
-- Verify Phase 2 end-to-end in Chrome with fixed `examples/layout-structure-rules.md`:
-  - Open extension popup → ⚙ icon → options page loads in new tab
-  - Drop `layout-structure-rules.md` (now with `category` per rule) → 8 valid
-  - Save → reports "Saved." → Reset button turns red & active
-  - Scan any page → report uses layout rules (8), not defaults (10)
-  - Reset → falls back to `DEFAULT_RULES` → Reset button greys out
-- Verify compare.ts regex strings fix: drop `form-component-rules.json`, scan, expect
-  real pass/fail (e.g., form-submit-padding regex `\d+px` should match real values)
-- Once verified, merge `v1` → `main`
+- V2.1 — Move evaluation into content scanner
+
+## V2.0 — Baseline Hardening ✅ COMPLETE
+
+Branch: `v2` (from updated `main`)
+
+What landed:
+
+- `tsconfig.json` — now includes `contents/`, `rules/`, `report/`,
+  `storage/`, `popup/`, `options/`, `tests/`. Adds `DOM` lib and
+  `chrome` + `bun` types. Excludes `node_modules`, `build`,
+  `.plasmo/cache|.static|.gen-assets`.
+- Installed `@types/chrome`, `@types/react`, `@types/react-dom`
+  as devDependencies. Without these, `chrome.*` globals and React
+  JSX produced dozens of implicit-any errors once source files
+  started being type-checked.
+- `package.json` — added `typecheck` (`tsc --noEmit`), `test`
+  (`bun test`), `check` (chains typecheck + test + build).
+- `rules/compare.ts` — guarded `parsePxValue` against `undefined`
+  match group (uncovered because `noUncheckedIndexedAccess` had
+  never applied to source files before).
+- `options/parse-markdown.ts` — guarded all regex group accesses
+  and the `rules[currentId]` bucket access for the same reason.
+  Removed dead `DesignRule` type import (path was also wrong:
+  `../../rules/types` from `options/` doesn't resolve).
+- `options/parse-json.ts` and `options/parse-properties.ts` —
+  removed the same dead `DesignRule` type import (never used in
+  the file body).
+- `options/validate-rules.ts` — fixed broken import path
+  `../../rules/types` → `../rules/types`. The original path
+  resolved at runtime because `import type` is stripped by
+  Plasmo's bundler; `tsc --noEmit` is the first thing that
+  actually resolved the modules and caught this.
+- `tests/compare.test.ts` — 15 smoke tests covering exact,
+  RegExp, regex-string (anchors / char classes / escapes), and
+  tolerance paths. All pass.
+- `tests/fixtures/static-page.html` — minimal static page that
+  matches most default rules (typography, spacing, radius,
+  colors). For future scanner tests in V2.1+.
+- `tests/README.md` — explains the test runner and fixture.
+
+Verification: `bun run check` (typecheck + 15/15 tests + build)
+all green. V1 popup + options + scan flow unchanged.
 
 ## Open Questions
 
