@@ -8,7 +8,7 @@ import {
 } from "bun:test"
 
 // ** import types
-import type { SourceContext } from "../packages/react-bridge/src/types"
+import type { SourceContext } from "@ui-scanner/bridge-protocol"
 
 const getElementContext = mock(
   async (_el: Element): Promise<unknown> => {

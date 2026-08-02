@@ -1,5 +1,5 @@
 // ** import types
-import type { SourceContext } from "./types"
+import type { SourceContext } from "@ui-scanner/bridge-protocol"
 
 // ** import lib
 import {

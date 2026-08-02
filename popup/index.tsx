@@ -189,6 +189,14 @@ function IndexPopup() {
                       Actual: <code className="font-mono text-gray-200 bg-gray-900 px-1 py-0.5 rounded">{result.actual ?? "null"}</code>
                     </span>
                   </div>
+                  {result.source && result.source.status !== "unavailable" && (
+                    <div className="mt-1.5 text-xs text-gray-400 font-mono">
+                      <span className="text-purple-400">{result.source.componentName ?? "unknown"}</span>
+                      {result.source.filePath && (
+                        <span className="text-gray-300"> @ {result.source.filePath}{result.source.lineNumber ? `:${result.source.lineNumber}` : ""}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
           </div>

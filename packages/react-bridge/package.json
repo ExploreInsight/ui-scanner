@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ui-scanner/bridge-protocol": "workspace:*",
     "react-grab": "0.1.50"
   },
   "peerDependencies": {

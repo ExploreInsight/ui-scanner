@@ -33,6 +33,7 @@ export function evaluateRules(
         category: rule.category,
         description: `${rule.description} — no matching elements found for selector`,
         element: null,
+        source: null,
       })
       continue
     }
@@ -68,6 +69,7 @@ function evaluateOne(
     category: rule.category,
     description: rule.description,
     element: element.identity,
+    source: null,
   }
 
   if (!comparator) {

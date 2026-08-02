@@ -73,7 +73,128 @@ _None_
 
 ## Next Up
 
-- V2.5 — Full source mapping integration (bridge-protocol + listeners)
+- V2.6 — Report + popup improvements (grouping, source cards, copy buttons)
+
+## V2.5 — Full Source Mapping Integration ✅ COMPLETE
+
+What landed:
+
+**Bridge protocol package** (`packages/bridge-protocol/`):
+- `BRIDGE_CHANNEL = "UI_SCANNER"` constant
+- `SOURCE_MAPPING_REQUEST` / `SOURCE_MAPPING_RESPONSE` message type constants
+- `SourceMappingRequest`, `SourceMappingResponse` interfaces
+- `SourceContext` + `SourceStatus` — single source of truth, imported
+  by `rules/types.ts` (type-only), `contents/source-bridge-client.ts`,
+  and `packages/react-bridge/src/{react-grab-mapper,message-listener}.ts`
+- Validators: `isSourceMappingRequest`, `isSourceMappingResponse(expectedRequestId)`
+- `fallbackSourceContext()` — returns `{ status: "unavailable" }`
+- `MAX_ELEMENT_IDS_PER_REQUEST = 100`, `DEFAULT_REQUEST_TIMEOUT_MS = 2000`
+
+**Source bridge client** (`contents/source-bridge-client.ts`):
+- `SourceBridgeClient` class with `requestSources(elementIds)` returning
+  `{ sources: Map<string, SourceContext>, timedOut: boolean }`
+- Auto-dedupes input ids
+- Auto-batches into `maxIdsPerRequest` chunks (default 100)
+- Sequential batches (waits for response before sending next)
+- Per-batch timeout (default 2s) — on timeout fills missing ids with
+  `unavailable` and resolves with `timedOut: true`
+- Listener filters by `requestId` so multiple concurrent requests are safe
+- Uses `window.postMessage(msg, "*")` to bridge the isolated / page worlds
+
+**Source mapping helpers** (`source-mapping/`):
+- `index.ts`:
+  - `applySourcesToFindings(findings, sourcesMap)` — sets each
+    finding's `source` field by scanId, falls back to
+    `unavailable` for missing ids or no identity
+  - `collectFailedScanIds(findings)` — only failed findings with
+    element identity contribute scan ids
+- `types.ts` — re-exports `SourceContext`, `SourceStatus`,
+  `SourceBridgeClient` types for ergonomics
+
+**Page-side listener** (`packages/react-bridge/src/message-listener.ts`):
+- `startMessageListener()` registers a `message` listener that
+  validates incoming envelopes via `isSourceMappingRequest`
+- For each scanId, queries `document.querySelector('[data-ui-audit-scan-id="..."]')`
+- Calls `getSourceContext(el)` or `fallbackSourceContext()` if element not found
+- Responds via `window.postMessage` with the same `requestId`
+- `ensureMessageListenerStarted()` is idempotent; module auto-starts
+  the listener when imported (page-side init)
+
+**Updated bridge exports** (`packages/react-bridge/src/index.ts`):
+- Re-exports `getSourceContext`, `isElementInReactTree`
+- Re-exports `startMessageListener`, `ensureMessageListenerStarted`
+- Re-exports types from `@ui-scanner/bridge-protocol`
+- Old `src/types.ts` deleted — `SourceContext` now lives in the
+  protocol package only
+
+**Updated content scan flow** (`contents/index.ts`):
+- `runScanPage` is now async
+- After `evaluateRules` returns, `collectFailedScanIds` collects
+  the failed element scan ids
+- `SourceBridgeClient.requestSources(failedIds)` is awaited
+  (best-effort — failures fall through to `unavailable`)
+- `applySourcesToFindings` mutates the report's results with
+  source mappings
+- `clearScanIds(scannedElements)` still runs in `finally` — temp
+  attributes are removed regardless of bridge success
+- `sendResponse` now invoked inside `.then().finally()` instead of
+  inline — keeps the extension's `onMessage` return-true semantics
+
+**Updated types** (`rules/types.ts`):
+- `DriftResult.source: SourceContext | null`
+- `SourceContext` imported from `@ui-scanner/bridge-protocol`
+  (type-only)
+
+**Updated evaluator** (`rules/evaluate-rules.ts`):
+- Initializes `source: null` for both no-match and matched findings
+- Source attachment happens later in the scan pipeline (via bridge)
+
+**Updated popup** (`popup/index.tsx`):
+- Renders `result.source.componentName` + `filePath:lineNumber` in
+  purple/gray when source status is not `unavailable`
+- Falls back to existing element/cssPath display when no source
+
+**Workspace setup**:
+- `@ui-scanner/bridge-protocol` added to root `dependencies`
+- `@ui-scanner/react-bridge` `dependencies` updated to include it
+- Bun workspace symlinks both packages into root `node_modules`
+
+**Tests added** (150 total, all pass):
+
+- `tests/bridge-protocol.test.ts` (12) — channel + constants,
+  fallback, validators (positive + negative cases for every
+  field), response `requestId` matching
+- `tests/source-bridge-client.test.ts` (6) — single batch,
+  deduplication, batching across `maxIdsPerRequest`, timeout
+  fills `unavailable`, wrong-`requestId` ignored, empty input
+- `tests/source-mapping.test.ts` (7) — `collectFailedScanIds`
+  skips passed findings and missing identity; `applySourcesToFindings`
+  attaches by scanId, falls back when missing, falls back for
+  no-identity findings
+- `tests/evaluate-rules.test.ts` unchanged — `source: null`
+  baseline verified through existing tests
+- `tests/react-bridge.test.ts` updated — `SourceContext` import
+  now from `@ui-scanner/bridge-protocol`
+
+Verification:
+
+- `bun run typecheck` ✅
+- `cd packages/bridge-protocol && bun run typecheck` ✅
+- `cd packages/react-bridge && bun run typecheck` ✅
+- `bun run test` ✅ — **150/150**
+- `bun run build` ✅ — popup, options, content scripts, manifest
+  all build; `data-ui-audit-scan-id` lifecycle preserved
+
+Acceptance:
+- One click returns violations with source context (when bridge
+  is present in the page)
+- Bridge absence: `requestSources` times out, all findings get
+  `unavailable` — scan completes normally
+- Bridge timeout: same as absence (timed out flag set, all
+  findings filled with `unavailable`)
+- Source mapping errors visible but non-fatal — caught by
+  bridge adapter's try/catch and surfaced via
+  `status: "error"` + `errorMessage`
 
 ## V2.4 — React Bridge Spike ✅ COMPLETE
 

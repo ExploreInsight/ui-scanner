@@ -1,3 +1,6 @@
+// ** import types
+import type { SourceContext } from "@ui-scanner/bridge-protocol"
+
 export type RuleCategory =
   | "typography"
   | "spacing"
@@ -62,4 +65,5 @@ export interface DriftResult {
   category: RuleCategory;
   description: string;
   element: ElementIdentity | null;
+  source: SourceContext | null;
 }
