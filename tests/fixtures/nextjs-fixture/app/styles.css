@@ -1,0 +1,29 @@
+/* Same intentional guardrail violations as the Vite fixture:
+ * - h1 14px instead of 16px
+ * - card padding 12px instead of 16px
+ * - button height 36px instead of 40px
+ */
+.page-header h1 {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 16px 0;
+}
+
+.product-card {
+  border-radius: 12px;
+  padding: 12px;
+  background-color: rgb(243, 244, 246);
+  margin-bottom: 16px;
+}
+
+.primary-button {
+  display: inline-block;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 6px;
+  background-color: rgb(59, 130, 246);
+  color: rgb(255, 255, 255);
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}

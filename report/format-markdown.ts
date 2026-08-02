@@ -2,8 +2,23 @@
 import type { DriftReport } from "../rules/types"
 import type { RuleCategory } from "../rules/types"
 
+// ** import lib
+import { summarizeSourceResolution } from "./group-findings"
+
 function formatTimestamp(ts: number): string {
   return new Date(ts).toISOString()
+}
+
+function formatLocation(
+  componentName: string | null | undefined,
+  filePath: string | null | undefined,
+  lineNumber: number | null | undefined,
+): string | null {
+  if (!filePath && !componentName) return null
+  const file = filePath ?? "(unknown file)"
+  const line = lineNumber ? `:${lineNumber}` : ""
+  const name = componentName ? `${componentName} — ` : ""
+  return `${name}${file}${line}`
 }
 
 export function formatMarkdown(report: DriftReport): string {
@@ -18,8 +33,18 @@ export function formatMarkdown(report: DriftReport): string {
   const failed = report.results.filter((r) => !r.passed)
   const passed = report.results.filter((r) => r.passed)
 
-  lines.push(`**${failed.length} violations** · ${passed.length} passed`)
+  lines.push(
+    `**${failed.length} violations** · ${passed.length} passed`,
+  )
   lines.push("")
+
+  const sourceSummary = summarizeSourceResolution(report)
+  if (sourceSummary.total > 0) {
+    lines.push(
+      `**Source mapping**: ${sourceSummary.resolved} resolved · ${sourceSummary.partial} partial · ${sourceSummary.unavailable} unavailable · ${sourceSummary.error} error`,
+    )
+    lines.push("")
+  }
 
   if (failed.length === 0) {
     lines.push("All rules passed.")
@@ -27,23 +52,90 @@ export function formatMarkdown(report: DriftReport): string {
     return lines.join("\n")
   }
 
+  const groupedByFile = groupByFile(failed)
   const categories = [...new Set(failed.map((r) => r.category))] as RuleCategory[]
 
-  for (const category of categories) {
-    const violations = failed.filter((r) => r.category === category)
-    lines.push(`## ${category} (${violations.length})`)
+  lines.push("## Summary")
+  lines.push("")
+  lines.push(`- **Files affected**: ${groupedByFile.length}`)
+  for (const [cat] of categoryCounts(failed)) {
+    lines.push(`- **${cat}**`)
+  }
+  lines.push("")
+
+  lines.push("## Findings by source")
+  lines.push("")
+
+  for (const group of groupedByFile) {
+    const heading = formatLocation(
+      group.componentName,
+      group.filePath,
+      group.lineNumber,
+    ) ?? "(no source)"
+    lines.push(`### ${heading} — ${group.findings.length} violation${group.findings.length === 1 ? "" : "s"}`)
     lines.push("")
 
-    for (const v of violations) {
-      lines.push(`### ${v.selector}`)
-      lines.push(`- **Property**: ${v.property}`)
-      lines.push(`- **Expected**: ${v.expected}`)
-      lines.push(`- **Actual**: ${v.actual ?? "null"}`)
-      lines.push(`- **Severity**: ${v.severity}`)
-      lines.push(`- **Description**: ${v.description}`)
+    for (const v of group.findings) {
+      lines.push(`- **${v.description}**`)
+      lines.push(`  - Rule: \`${v.ruleId}\``)
+      lines.push(`  - Property: \`${v.property}\``)
+      lines.push(`  - Expected: \`${v.expected}\``)
+      lines.push(`  - Actual: \`${v.actual ?? "null"}\``)
+      lines.push(`  - Severity: ${v.severity}`)
+      if (v.element?.cssPath) {
+        lines.push(`  - Element: \`${v.element.cssPath}\``)
+      }
       lines.push("")
     }
   }
 
+  lines.push("## Findings by category")
+  lines.push("")
+  for (const category of categories) {
+    const items = failed.filter((r) => r.category === category)
+    lines.push(`### ${category} (${items.length})`)
+    lines.push("")
+    for (const v of items) {
+      lines.push(`- \`${v.element?.cssPath ?? v.selector}\` — ${v.description}`)
+    }
+    lines.push("")
+  }
+
   return lines.join("\n")
+}
+
+interface SourceGroup {
+  filePath: string | null
+  componentName: string | null
+  lineNumber: number | null
+  findings: import("../rules/types").DriftResult[]
+}
+
+function groupByFile(findings: import("../rules/types").DriftResult[]): SourceGroup[] {
+  const map = new Map<string, SourceGroup>()
+  for (const finding of findings) {
+    const key = finding.source?.filePath ?? "(no source)"
+    let group = map.get(key)
+    if (!group) {
+      group = {
+        filePath: finding.source?.filePath ?? null,
+        componentName: finding.source?.componentName ?? null,
+        lineNumber: finding.source?.lineNumber ?? null,
+        findings: [],
+      }
+      map.set(key, group)
+    }
+    group.findings.push(finding)
+  }
+  return Array.from(map.values())
+}
+
+function* categoryCounts(
+  findings: import("../rules/types").DriftResult[],
+): Generator<[RuleCategory, number]> {
+  const counts = new Map<RuleCategory, number>()
+  for (const f of findings) {
+    counts.set(f.category, (counts.get(f.category) ?? 0) + 1)
+  }
+  for (const [cat, count] of counts) yield [cat, count]
 }

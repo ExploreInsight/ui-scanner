@@ -77,8 +77,6 @@ export function validateRules(rawRules: unknown[]): ValidationResult {
       errors.push({ ruleId, field: "id", message: "id must be a non-empty string" })
     } else if (seenIds.has(id)) {
       errors.push({ ruleId, field: "id", message: `duplicate rule id: ${id}` })
-    } else {
-      seenIds.add(id)
     }
 
     if (!isValidCategory(raw.category)) {
@@ -125,7 +123,10 @@ export function validateRules(rawRules: unknown[]): ValidationResult {
     }
 
     const result = migrateRule(raw)
-    if (result && typeof id === "string" && id.length > 0 && !seenIds.has(id)) {
+    const hasValidId = typeof id === "string" && id.length > 0
+    const isFirstOccurrence = hasValidId && !seenIds.has(id)
+    if (result && hasValidId && isFirstOccurrence) {
+      seenIds.add(id as string)
       rules.push(result.rule)
     }
   })

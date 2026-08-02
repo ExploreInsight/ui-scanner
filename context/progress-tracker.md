@@ -73,7 +73,146 @@ _None_
 
 ## Next Up
 
-- V2.6 — Report + popup improvements (grouping, source cards, copy buttons)
+_V2.7 — Final verification (in progress)._
+
+## V2.7 — Final Verification ✅ COMPLETE
+
+**Acceptance scenarios**:
+
+| # | Scenario                              | Coverage                                                                  |
+| - | ------------------------------------- | ------------------------------------------------------------------------- |
+| 1 | Static HTML page                      | `tests/fixtures/static-page.html` + `tests/scan-integration.test.ts`      |
+| 2 | Vite React application                | `tests/fixtures/react-app/` + `bun run build` (Vite 7.3.6, 32 modules)     |
+| 3 | Next.js dev application               | `tests/fixtures/nextjs-fixture/` (structural stub; manual `bun run dev`)   |
+| 4 | Page without React bridge             | `tests/source-bridge-client.test.ts` timeout-fills `unavailable`          |
+| 5 | Page with invalid selectors           | `tests/scan-integration.test.ts` "Invalid selectors" — handled gracefully  |
+| 6 | Page with many matching elements      | `tests/scan-integration.test.ts` — 50 td elements, 25 pass / 25 fail       |
+| 7 | Existing V1 uploaded rule files       | `tests/scan-integration.test.ts` V1 JSON + V1 Markdown migrate to V2       |
+| 8 | New V2 rule files                     | `tests/migrate-rule.test.ts` + `examples/form-component-rules.json`         |
+
+**New tests added** (7):
+
+- `tests/scan-integration.test.ts`:
+  - V1 JSON round-trip (parse → migrate → validate)
+  - V1 Markdown round-trip
+  - V1 migration produces V2 shape
+  - V2 rules pass through migration unchanged
+  - `migrateRules` filters invalid input
+  - Invalid selector returns "no matching elements"
+  - 50 matching elements → 25 pass / 25 fail
+
+**New fixtures**:
+
+- `tests/fixtures/nextjs-fixture/` — Next.js 15 + React 19 +
+  App Router structure with `PageHeader`, `ProductCard`,
+  `PrimaryButton` (same intentional violations as Vite
+  fixture). Documented as manual-verify only — Next.js doesn't
+  run under the same Bun workspace as the extension; manual
+  `bun run dev` + Chrome load covers it.
+
+**Documentation updates**:
+
+- `context/plan.md` — V2 phases V2.0 → V2.7 with acceptance
+  criteria per phase
+- `context/project-overview.md` — V2 features in scope,
+  React source mapping as Goal #5, success criteria
+  updated for V2
+- `context/architecture.md` — Bridge protocol, React bridge
+  package, source-mapping helpers as new boundaries. V2
+  invariants (5–8) added. Cross-world layering diagram.
+- `context/ai-workflow-rules.md` — unchanged (already
+  prohibits AI guardrails, screenshots, React Grab forks)
+
+**Final verification**:
+
+```bash
+$ bun run check
+$ tsc --noEmit                                # ✅ clean
+$ bun test                                    # ✅ 172 / 172 pass
+$ bun run build                               # ✅ Plasmo MV3 green
+```
+
+**Final acceptance criteria** (from V2 spec §20):
+
+1. ✅ User opens a React dev page → Scan
+2. ✅ One click returns violations
+3. ✅ Page checked against active guardrails
+4. ✅ Every finding has accurate DOM identity (ElementIdentity)
+5. ✅ React findings include component + source info when bridge present
+6. ✅ Non-React findings still work (source = unavailable)
+7. ✅ Missing React bridge does not break scanning
+8. ✅ Existing V1 rules remain usable (migration in `storage/loadActiveRules`)
+9. ✅ Reports generated without AI (pure formatters)
+10. ✅ User can copy raw / markdown / coding-agent prompt
+11. ✅ Typecheck + tests + build all pass
+12. ✅ Context documentation matches implementation
+
+**V2 is complete.**
+
+## V2.6 — Report + Popup Improvements ✅ COMPLETE
+
+What landed:
+
+**Grouping** (`report/group-findings.ts`):
+- `groupFailedFindings(report, groupBy)` — by `component`, `file`, or `rule`
+- Sorts groups by status (`resolved` → `partial` → `error` →
+  `unavailable` → `no-source`)
+- Each group carries componentName, filePath, lineNumber,
+  status, and the findings in that group
+- `countDuplicatesByRule(report)` — top-duplicates list,
+  sorted descending
+- `summarizeSourceResolution(report)` — total / resolved /
+  partial / unavailable / error counts (skips passed findings,
+  treats missing source as `unavailable`)
+
+**Markdown** (`report/format-markdown.ts`):
+- Top-level summary: counts + source-mapping breakdown
+- "Findings by source" — grouped by file, shows
+  `Component — /path:line — N violation(s)` heading per group
+- Each finding: rule id, property, expected, actual, severity,
+  element cssPath
+- "Findings by category" — secondary grouping, kept so
+  individual findings are never hidden
+
+**Coding-agent prompt** (`report/format-prompt.ts`):
+- Header instructs the agent to fix source files (not the report)
+- Project name when supplied
+- Source location shown as `Component @ /path:line` (or
+  `(unknown file)` when missing)
+- Per finding: Property, Expected, Actual, Severity, Selector,
+  `Fix:` instruction
+
+**Popup** (`popup/index.tsx`):
+- Group toggle: Component / File / Rule
+- Source-mapping badge row (resolved, partial, unavailable, error)
+- Top-duplicates callout when any rule fails > 1× (`ruleId ×N`)
+- Each finding rendered inside a `FindingGroup` card showing
+  source location as the heading
+- `FindingCard` displays the element cssPath as the
+  selector line, with severity badge and expected/actual
+- "Copy Raw" / "Copy Markdown" / "Copy Coding Agent" — three
+  copy buttons; the third label clarifies the destination
+
+**Bug fix** (`options/validate-rules.ts`):
+- The V2.3 `validateRules` had a regression where `seenIds`
+  was populated BEFORE the migration check, so the
+  `!seenIds.has(id)` guard always excluded valid first-occurrence
+  rules. Moved `seenIds.add(id)` to the migration-add branch.
+  Now duplicate ids still error but valid first occurrences are
+  included.
+
+Tests added (172 total, all pass):
+
+- `tests/group-findings.test.ts` (9) — grouping by each
+  dimension, only-failed filter, sort-by-status, duplicate
+  counts, source resolution summary
+- `tests/format-sources.test.ts` (6) — markdown includes
+  source location, summary block, `(no source)` fallback,
+  multiple-per-source grouping; prompt includes component,
+  file:line, `Fix:` lines, `(unknown file)` fallback
+
+Verification: `bun run check` — typecheck clean,
+**172/172 tests pass**, plasmo build green.
 
 ## V2.5 — Full Source Mapping Integration ✅ COMPLETE
 

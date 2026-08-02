@@ -1,5 +1,6 @@
 // ** import types
-import type { DriftReport } from "../rules/types"
+import type { DriftReport, DriftResult } from "../rules/types"
+import type { GroupBy, SourceGroup } from "../report/group-findings"
 
 // ** import lib
 import { loadActiveRules } from "../storage"
@@ -8,6 +9,11 @@ import { formatPrompt } from "../report/format-prompt"
 import { formatRaw } from "../report/format-raw"
 import { copyToClipboard } from "../report/clipboard"
 import { ruleToWire } from "../contents/types"
+import {
+  countDuplicatesByRule,
+  groupFailedFindings,
+  summarizeSourceResolution,
+} from "../report/group-findings"
 
 // ** import styles
 import "./tailwind.out.css"
@@ -15,11 +21,18 @@ import "./tailwind.out.css"
 import * as React from "react"
 import { useState } from "react"
 
+const GROUP_OPTIONS: Array<{ value: GroupBy; label: string }> = [
+  { value: "component", label: "Component" },
+  { value: "file", label: "File" },
+  { value: "rule", label: "Rule" },
+]
+
 function IndexPopup() {
   const [report, setReport] = useState<DriftReport | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<"raw" | "markdown" | "prompt" | null>(null)
+  const [groupBy, setGroupBy] = useState<GroupBy>("component")
 
   const openSettings = () => {
     chrome.runtime.openOptionsPage()
@@ -72,14 +85,23 @@ function IndexPopup() {
     }
 
     await copyToClipboard(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    setCopied(format)
+    setTimeout(() => setCopied(null), 2000)
   }
 
   const passCount = report ? report.results.filter((r) => r.passed).length : 0
   const failCount = report ? report.results.filter((r) => !r.passed).length : 0
-  const errors = report ? report.results.filter((r) => r.severity === "error" && !r.passed).length : 0
-  const warnings = report ? report.results.filter((r) => r.severity === "warning" && !r.passed).length : 0
+  const errors =
+    report && report.results.filter((r) => r.severity === "error" && !r.passed).length
+  const warnings =
+    report && report.results.filter((r) => r.severity === "warning" && !r.passed).length
+
+  const groups: SourceGroup[] = report
+    ? groupFailedFindings(report, groupBy)
+    : []
+
+  const sourceSummary = report ? summarizeSourceResolution(report) : null
+  const duplicates = report ? countDuplicatesByRule(report) : []
 
   return (
     <div className="bg-gray-900 text-gray-100 p-4 min-h-screen font-sans">
@@ -111,97 +133,197 @@ function IndexPopup() {
 
       {report && (
         <div className="mt-4">
-          <div className="flex flex-wrap gap-2 mb-3">
+          <div className="flex flex-wrap gap-2 mb-2">
             <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-green-900 text-green-400">
               {passCount} passed
             </span>
             <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-red-900 text-red-400">
               {failCount} failed
             </span>
-            {errors > 0 && (
+            {(errors ?? 0) > 0 && (
               <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-red-900 text-red-400">
                 {errors} errors
               </span>
             )}
-            {warnings > 0 && (
+            {(warnings ?? 0) > 0 && (
               <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-yellow-900 text-yellow-400">
                 {warnings} warnings
               </span>
             )}
           </div>
 
+          {sourceSummary && sourceSummary.total > 0 && (
+            <div className="flex flex-wrap gap-2 mb-3 text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-gray-800 text-purple-300">
+                {sourceSummary.resolved} sources resolved
+              </span>
+              {sourceSummary.partial > 0 && (
+                <span className="px-2 py-0.5 rounded bg-gray-800 text-purple-300">
+                  {sourceSummary.partial} partial
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded bg-gray-800 text-gray-400">
+                {sourceSummary.unavailable} unavailable
+              </span>
+              {sourceSummary.error > 0 && (
+                <span className="px-2 py-0.5 rounded bg-gray-800 text-red-400">
+                  {sourceSummary.error} error
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex gap-2 mb-3">
             <button
               className="flex-1 py-1.5 px-3 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded-md text-xs cursor-pointer"
               onClick={() => handleCopy("raw")}
             >
-              Copy Raw
+              {copied === "raw" ? "Copied!" : "Copy Raw"}
             </button>
             <button
               className="flex-1 py-1.5 px-3 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded-md text-xs cursor-pointer"
               onClick={() => handleCopy("markdown")}
             >
-              Copy Markdown
+              {copied === "markdown" ? "Copied!" : "Copy Markdown"}
             </button>
             <button
               className="flex-1 py-1.5 px-3 bg-blue-900 hover:bg-blue-800 text-blue-300 border border-blue-500 rounded-md text-xs cursor-pointer"
               onClick={() => handleCopy("prompt")}
             >
-              Copy AI Prompt
+              {copied === "prompt" ? "Copied!" : "Copy Coding Agent"}
             </button>
           </div>
 
-          {copied && (
-            <div className="text-center py-1 px-2 bg-green-900 text-green-400 rounded-md text-xs mb-3">
-              Copied!
-            </div>
-          )}
+          {failCount > 0 && (
+            <>
+              <div className="flex items-center gap-2 mb-3 text-[11px]">
+                <span className="text-gray-400">Group by:</span>
+                {GROUP_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    className={`px-2 py-0.5 rounded border ${
+                      groupBy === opt.value
+                        ? "bg-blue-900 border-blue-500 text-blue-200"
+                        : "bg-gray-800 border-gray-700 text-gray-400 hover:text-gray-200"
+                    }`}
+                    onClick={() => setGroupBy(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
 
-          <div className="flex flex-col gap-2">
-            {report.results
-              .filter((r) => !r.passed)
-              .slice(0, 20)
-              .map((result) => (
-                <div
-                  key={result.ruleId}
-                  className={`p-2.5 rounded-lg border bg-gray-800 ${
-                    result.severity === "error"
-                      ? "border-red-800"
-                      : result.severity === "warning"
-                        ? "border-yellow-800"
-                        : "border-gray-700"
-                  }`}
-                >
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="font-mono text-xs text-blue-400 truncate" title={result.element?.cssPath ?? result.selector}>
-                      {result.element?.cssPath ?? result.selector}
-                    </span>
-                    <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-gray-700 text-gray-300">
-                      {result.severity}
-                    </span>
-                  </div>
-                  <div className="text-[13px] text-gray-300 mb-1.5">{result.description}</div>
-                  <div className="flex gap-3 text-xs text-gray-400">
-                    <span>
-                      Expected: <code className="font-mono text-gray-200 bg-gray-900 px-1 py-0.5 rounded">{result.expected}</code>
-                    </span>
-                    <span>
-                      Actual: <code className="font-mono text-gray-200 bg-gray-900 px-1 py-0.5 rounded">{result.actual ?? "null"}</code>
-                    </span>
-                  </div>
-                  {result.source && result.source.status !== "unavailable" && (
-                    <div className="mt-1.5 text-xs text-gray-400 font-mono">
-                      <span className="text-purple-400">{result.source.componentName ?? "unknown"}</span>
-                      {result.source.filePath && (
-                        <span className="text-gray-300"> @ {result.source.filePath}{result.source.lineNumber ? `:${result.source.lineNumber}` : ""}</span>
-                      )}
-                    </div>
-                  )}
+              {duplicates.length > 0 && duplicates[0]!.count > 1 && (
+                <div className="mb-3 px-2 py-1.5 bg-gray-800 rounded-md text-[11px] text-gray-400">
+                  <span className="text-yellow-400">Top duplicates:</span>{" "}
+                  {duplicates
+                    .slice(0, 3)
+                    .map((d, i) => (
+                      <span key={d.ruleId}>
+                        {i > 0 ? ", " : ""}
+                        <code className="font-mono text-gray-200">{d.ruleId}</code>
+                        {" ×" + d.count}
+                      </span>
+                    ))}
                 </div>
-              ))}
-          </div>
+              )}
+
+              <div className="flex flex-col gap-3">
+                {groups.map((group) => (
+                  <FindingGroup
+                    key={group.key}
+                    group={group}
+                    report={report}
+                  />
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
+    </div>
+  )
+}
+
+function FindingGroup({
+  group,
+  report,
+}: {
+  group: SourceGroup
+  report: DriftReport
+}) {
+  const heading =
+    group.filePath || group.componentName
+      ? `${group.componentName ?? ""}${group.componentName && group.filePath ? " — " : ""}${group.filePath ?? ""}${group.lineNumber ? `:${group.lineNumber}` : ""}`.trim()
+      : group.key
+
+  return (
+    <div className="bg-gray-800/50 border border-gray-700 rounded-lg p-2.5">
+      <div className="flex items-center justify-between mb-2">
+        <div className="font-mono text-[12px] text-purple-300 truncate" title={heading}>
+          {heading || "(no source)"}
+        </div>
+        <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-900 text-gray-300">
+          {group.findings.length}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {group.findings.map((result) => (
+          <FindingCard
+            key={result.ruleId}
+            result={result}
+            allResults={report.results}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function FindingCard({
+  result,
+  allResults,
+}: {
+  result: DriftResult
+  allResults: DriftResult[]
+}) {
+  void allResults
+  return (
+    <div
+      className={`p-2 rounded-md border bg-gray-900 ${
+        result.severity === "error"
+          ? "border-red-800"
+          : result.severity === "warning"
+            ? "border-yellow-800"
+            : "border-gray-700"
+      }`}
+    >
+      <div className="flex justify-between items-center mb-1 gap-2">
+        <span
+          className="font-mono text-[11px] text-blue-400 truncate flex-1"
+          title={result.element?.cssPath ?? result.selector}
+        >
+          {result.element?.cssPath ?? result.selector}
+        </span>
+        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-gray-700 text-gray-300 flex-shrink-0">
+          {result.severity}
+        </span>
+      </div>
+      <div className="text-[12px] text-gray-300 mb-1">{result.description}</div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400">
+        <span>
+          Expected:{" "}
+          <code className="font-mono text-gray-200 bg-gray-800 px-1 py-0.5 rounded">
+            {result.expected}
+          </code>
+        </span>
+        <span>
+          Actual:{" "}
+          <code className="font-mono text-gray-200 bg-gray-800 px-1 py-0.5 rounded">
+            {result.actual ?? "null"}
+          </code>
+        </span>
+      </div>
     </div>
   )
 }
