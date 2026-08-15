@@ -151,6 +151,28 @@ function IndexPopup() {
         </div>
       )}
 
+
+      {report && report.errors.length > 0 && (
+        <div className="mt-3 flex flex-col gap-1">
+          {report.errors.map((err, i) => (
+            <div
+              key={`${err.code}-${i}`}
+              className="px-3 py-2 bg-red-900/60 border border-red-800 rounded-md text-[12px] text-red-300"
+            >
+              <span className="font-mono uppercase text-[10px] mr-2 text-red-200">
+                [{err.code}]
+              </span>
+              {err.message}
+              {err.detail && (
+                <span className="block text-[10px] text-red-400 mt-0.5">
+                  {err.detail}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {report && (
         <div className="mt-4">
           <div className="flex flex-wrap gap-2 mb-2">
