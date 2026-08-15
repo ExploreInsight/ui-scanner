@@ -14,6 +14,11 @@ import {
   groupFailedFindings,
   summarizeSourceResolution,
 } from "../report/group-findings"
+import {
+  coerceReport,
+  isValidReport,
+  validateReport,
+} from "./report-validation"
 
 // ** import styles
 import "./tailwind.out.css"
@@ -78,16 +83,6 @@ class ErrorBoundary extends React.Component<
   }
 }
 
-function isValidReport(value: unknown): value is AuditReport {
-  if (typeof value !== "object" || value === null) return false
-  const r = value as Partial<AuditReport>
-  if (!r.summary || typeof r.summary !== "object") return false
-  if (!Array.isArray(r.findings)) return false
-  if (!Array.isArray(r.errors)) return false
-  if (typeof r.url !== "string") return false
-  return true
-}
-
 function IndexPopup() {
   const [report, setReport] = useState<AuditReport | null>(null)
   const [loading, setLoading] = useState(false)
@@ -129,10 +124,30 @@ function IndexPopup() {
       }
 
       if (!isValidReport(response.report)) {
-        throw {
-          code: "SCAN_FAILED",
-          message: "content script returned a malformed report",
-        } satisfies ScanError
+        const coerced = coerceReport(response.report)
+        const v = validateReport(response.report)
+        const fields =
+          v.ok
+            ? ""
+            : ` (missing: ${v.fields.join(", ") || v.reason})`
+        if (!coerced) {
+          throw {
+            code: "SCAN_FAILED",
+            message: `content script returned a malformed report${fields}`,
+          } satisfies ScanError
+        }
+        // Partial report — render what came through and surface the
+        // missing-field diagnostic as a per-report error so the
+        // user sees what's wrong but can still inspect the findings.
+        coerced.errors = [
+          ...coerced.errors,
+          {
+            code: "SCAN_FAILED",
+            message: `content script returned a malformed report${fields}`,
+          },
+        ]
+        setReport(coerced)
+        return
       }
 
       setReport(response.report)
