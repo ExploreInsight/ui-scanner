@@ -12,3 +12,6 @@ export type {
   SourceMappingResponse,
 } from "@ui-scanner/bridge-protocol"
 export type { SourceStatus } from "@ui-scanner/bridge-protocol"
+export {
+  BRIDGE_PROTOCOL_VERSION,
+} from "@ui-scanner/bridge-protocol"

@@ -9,6 +9,8 @@ import {
 // ** import lib
 import {
   BRIDGE_CHANNEL,
+  BRIDGE_HELLO,
+  BRIDGE_READY,
   SOURCE_MAPPING_REQUEST,
   SOURCE_MAPPING_RESPONSE,
 } from "@ui-scanner/bridge-protocol"
@@ -21,6 +23,8 @@ const posted: PostedMessage[] = []
 const listeners = new Set<Listener>()
 
 const originalWindow = globalThis.window
+const originalGetComputedStyle = globalThis.getComputedStyle
+
 const mockedWindow = {
   addEventListener: (type: string, fn: Listener) => {
     if (type === "message") listeners.add(fn)
@@ -38,11 +42,30 @@ function dispatchResponse(msg: PostedMessage) {
   for (const fn of listeners) fn(event)
 }
 
+async function readyBridge(): Promise<void> {
+  // The client's handshake posts BRIDGE_HELLO. Resolve it before any
+  // per-batch response by faking BRIDGE_READY.
+  const hello = posted.find(
+    (m) => m["type"] === BRIDGE_HELLO,
+  ) as { requestId?: string } | undefined
+  if (!hello) return
+  dispatchResponse({
+    channel: BRIDGE_CHANNEL,
+    type: BRIDGE_READY,
+    version: 1,
+  })
+  // Give the message handler microtask queue a tick.
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
 beforeEach(() => {
   posted.length = 0
   listeners.clear()
   ;(globalThis as unknown as { window: typeof mockedWindow }).window =
     mockedWindow
+  ;(globalThis as unknown as Record<string, unknown>)["getComputedStyle"] =
+    () => ({} as CSSStyleDeclaration)
 })
 
 afterEach(() => {
@@ -50,32 +73,93 @@ afterEach(() => {
   listeners.clear()
   ;(globalThis as unknown as { window: typeof originalWindow }).window =
     originalWindow
+  ;(globalThis as unknown as { getComputedStyle: typeof originalGetComputedStyle }).getComputedStyle =
+    originalGetComputedStyle
 })
 
-describe("SourceBridgeClient", () => {
+describe("SourceBridgeClient — handshake", () => {
+  test("posts BRIDGE_HELLO first", async () => {
+    const client = new SourceBridgeClient({
+      handshakeTimeoutMs: 50,
+      timeoutMs: 50,
+    })
+    const promise = client.requestSources(["a"])
+    expect(posted[0]?.["type"]).toBe(BRIDGE_HELLO)
+    // Resolve the handshake so the test exits cleanly.
+    dispatchResponse({
+      channel: BRIDGE_CHANNEL,
+      type: BRIDGE_READY,
+      version: 1,
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    await promise
+  })
+
+  test("returns unavailable quickly when no BRIDGE_READY", async () => {
+    const client = new SourceBridgeClient({
+      handshakeTimeoutMs: 80,
+      timeoutMs: 5000,
+    })
+    const start = Date.now()
+    const result = await client.requestSources(["a", "b"])
+    const elapsed = Date.now() - start
+    expect(result.handshakeOk).toBe(false)
+    expect(result.bridgeStatus).toBe("unavailable")
+    expect(result.sources.get("a")).toEqual({ status: "unavailable" })
+    expect(result.sources.get("b")).toEqual({ status: "unavailable" })
+    // Large finding set still fails fast — bounded by handshake only.
+    expect(elapsed).toBeLessThan(1000)
+  })
+
+  test("handshake timeout is bounded independently of batch timeout", async () => {
+    const client = new SourceBridgeClient({
+      handshakeTimeoutMs: 30,
+      timeoutMs: 5000,
+    })
+    const promise = client.requestSources(["a", "b"])
+    // Skip the handshake entirely — let the timeout fire.
+    const result = await promise
+    expect(result.handshakeOk).toBe(false)
+    expect(result.bridgeStatus).toBe("unavailable")
+  })
+})
+
+describe("SourceBridgeClient — post-handshake batches", () => {
   test("posts a single batch for small element lists", async () => {
     const client = new SourceBridgeClient()
     const promise = client.requestSources(["a", "b", "c"])
+    await readyBridge()
 
-    expect(posted).toHaveLength(1)
-    const req = posted[0]!
-    expect(req.channel).toBe(BRIDGE_CHANNEL)
-    expect(req.type).toBe(SOURCE_MAPPING_REQUEST)
-    expect(req.elementIds).toEqual(["a", "b", "c"])
+    const reqs = posted.filter(
+      (m) => m["type"] === SOURCE_MAPPING_REQUEST,
+    )
+    expect(reqs).toHaveLength(1)
+    const req = reqs[0]!
+    expect(req["channel"]).toBe(BRIDGE_CHANNEL)
+    expect(req["type"]).toBe(SOURCE_MAPPING_REQUEST)
+    expect(req["elementIds"]).toEqual(["a", "b", "c"])
 
     dispatchResponse({
       channel: BRIDGE_CHANNEL,
       type: SOURCE_MAPPING_RESPONSE,
-      requestId: req.requestId as string,
+      requestId: req["requestId"] as string,
       mappings: [
-        { elementId: "a", source: { status: "resolved", componentName: "A" } },
-        { elementId: "b", source: { status: "resolved", componentName: "B" } },
+        {
+          elementId: "a",
+          source: { status: "resolved", componentName: "A" },
+        },
+        {
+          elementId: "b",
+          source: { status: "resolved", componentName: "B" },
+        },
         { elementId: "c", source: { status: "unavailable" } },
       ],
     })
 
     const result = await promise
-    expect(result.timedOut).toBe(false)
+    expect(result.handshakeOk).toBe(true)
+    expect(result.bridgeStatus).toBe("ok")
     expect(result.sources.get("a")).toEqual({
       status: "resolved",
       componentName: "A",
@@ -90,14 +174,17 @@ describe("SourceBridgeClient", () => {
   test("deduplicates element ids", async () => {
     const client = new SourceBridgeClient()
     const promise = client.requestSources(["a", "a", "b", "a"])
+    await readyBridge()
 
-    const req = posted[0]!
-    expect(req.elementIds).toEqual(["a", "b"])
+    const reqs = posted.filter(
+      (m) => m["type"] === SOURCE_MAPPING_REQUEST,
+    )
+    expect((reqs[0]!["elementIds"] as string[]).sort()).toEqual(["a", "b"])
 
     dispatchResponse({
       channel: BRIDGE_CHANNEL,
       type: SOURCE_MAPPING_RESPONSE,
-      requestId: req.requestId as string,
+      requestId: reqs[0]!["requestId"] as string,
       mappings: [
         { elementId: "a", source: { status: "unavailable" } },
         { elementId: "b", source: { status: "unavailable" } },
@@ -110,67 +197,74 @@ describe("SourceBridgeClient", () => {
   test("batches large element lists into chunks", async () => {
     const client = new SourceBridgeClient({ maxIdsPerRequest: 2 })
     const promise = client.requestSources(["a", "b", "c", "d", "e"])
+    await readyBridge()
 
-    expect(posted).toHaveLength(1)
-    expect(posted[0]!.elementIds).toEqual(["a", "b"])
+    let reqs = posted.filter(
+      (m) => m["type"] === SOURCE_MAPPING_REQUEST,
+    )
+    expect(reqs).toHaveLength(1)
+    expect(reqs[0]!["elementIds"]).toEqual(["a", "b"])
 
     dispatchResponse({
       channel: BRIDGE_CHANNEL,
       type: SOURCE_MAPPING_RESPONSE,
-      requestId: posted[0]!.requestId as string,
+      requestId: reqs[0]!["requestId"] as string,
       mappings: [
         { elementId: "a", source: { status: "unavailable" } },
         { elementId: "b", source: { status: "unavailable" } },
       ],
     })
-
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(posted).toHaveLength(2)
-    expect(posted[1]!.elementIds).toEqual(["c", "d"])
+    reqs = posted.filter((m) => m["type"] === SOURCE_MAPPING_REQUEST)
+    expect(reqs).toHaveLength(2)
+    expect(reqs[1]!["elementIds"]).toEqual(["c", "d"])
 
     dispatchResponse({
       channel: BRIDGE_CHANNEL,
       type: SOURCE_MAPPING_RESPONSE,
-      requestId: posted[1]!.requestId as string,
+      requestId: reqs[1]!["requestId"] as string,
       mappings: [
         { elementId: "c", source: { status: "unavailable" } },
         { elementId: "d", source: { status: "unavailable" } },
       ],
     })
-
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(posted).toHaveLength(3)
-    expect(posted[2]!.elementIds).toEqual(["e"])
+    reqs = posted.filter((m) => m["type"] === SOURCE_MAPPING_REQUEST)
+    expect(reqs[2]!["elementIds"]).toEqual(["e"])
 
     dispatchResponse({
       channel: BRIDGE_CHANNEL,
       type: SOURCE_MAPPING_RESPONSE,
-      requestId: posted[2]!.requestId as string,
+      requestId: reqs[2]!["requestId"] as string,
       mappings: [
         { elementId: "e", source: { status: "unavailable" } },
       ],
     })
 
     const result = await promise
-    expect(result.timedOut).toBe(false)
+    expect(result.bridgeStatus).toBe("ok")
     expect(result.sources.size).toBe(5)
   })
 
-  test("times out and fills unavailable for missing ids", async () => {
-    const client = new SourceBridgeClient({ timeoutMs: 30 })
-    const result = await client.requestSources(["a", "b"])
-    expect(result.timedOut).toBe(true)
+  test("per-batch timeout fills unavailable", async () => {
+    const client = new SourceBridgeClient({ timeoutMs: 30, handshakeTimeoutMs: 50 })
+    const promise = client.requestSources(["a", "b"])
+    await readyBridge()
+    // Skip the source mapping response; let per-batch timeout fire.
+    const result = await promise
+    expect(result.bridgeStatus).toBe("timeout")
     expect(result.sources.get("a")).toEqual({ status: "unavailable" })
     expect(result.sources.get("b")).toEqual({ status: "unavailable" })
   })
 
   test("ignores responses for different requestId", async () => {
-    const client = new SourceBridgeClient({ timeoutMs: 30 })
+    const client = new SourceBridgeClient({ timeoutMs: 30, handshakeTimeoutMs: 50 })
     const promise = client.requestSources(["a"])
+    await readyBridge()
 
     dispatchResponse({
       channel: BRIDGE_CHANNEL,
@@ -185,7 +279,7 @@ describe("SourceBridgeClient", () => {
     })
 
     const result = await promise
-    expect(result.timedOut).toBe(true)
+    expect(result.bridgeStatus).toBe("timeout")
     expect(result.sources.get("a")).toEqual({ status: "unavailable" })
   })
 
@@ -193,7 +287,23 @@ describe("SourceBridgeClient", () => {
     const client = new SourceBridgeClient()
     const result = await client.requestSources([])
     expect(result.sources.size).toBe(0)
-    expect(result.timedOut).toBe(false)
-    expect(posted).toHaveLength(0)
+    expect(result.bridgeStatus).toBe("ok")
+    expect(result.handshakeOk).toBe(true)
+    expect(posted.filter((m) => m["type"] === BRIDGE_HELLO)).toHaveLength(0)
+  })
+
+  test("large finding set bounded by handshake only, not per-batch", async () => {
+    const client = new SourceBridgeClient({
+      handshakeTimeoutMs: 20,
+      timeoutMs: 5000,
+    })
+    const ids = Array.from({ length: 500 }, (_, i) => `id-${i}`)
+    const start = Date.now()
+    const result = await client.requestSources(ids)
+    const elapsed = Date.now() - start
+    expect(result.handshakeOk).toBe(false)
+    expect(result.bridgeStatus).toBe("unavailable")
+    expect(result.sources.size).toBe(500)
+    expect(elapsed).toBeLessThan(1000)
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "@ui-scanner/bridge-protocol",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Wire format + serializable TypeScript types for the UI Scanner <-> React page bridge. Shared by the extension content script and the @ui-scanner/react-bridge page package.",
   "private": true,
   "type": "module",
