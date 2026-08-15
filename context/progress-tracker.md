@@ -156,6 +156,134 @@ Six clean commits by concern:
 * `findElementInReactTree` is exposed but currently unused by the popup. Future iterations can use it for source-status pre-rendering.
 * Plasmo manifest still uses `activeTab` + `storage`; no new permissions required.
 
+### Release / publishability status (NOT done in V2.8)
+
+* `@ui-scanner/bridge-protocol` (packages/bridge-protocol/package.json) has
+  `"private": true` and `"main": "./src/index.ts"`. It is published nowhere
+  and is consumed only via the Bun workspace symlink. A real release would
+  require: removing `private`, building to `dist/`, pointing `main` and
+  `types` at compiled output, and publishing to npm under
+  `@ui-scanner/bridge-protocol`.
+* `@ui-scanner/react-bridge` (packages/react-bridge/package.json) has
+  `"private": true`. The spec calls this a development npm package that a
+  user's React project imports (e.g. `npm install --save-dev
+  @ui-scanner/react-bridge`). That install path is not available until
+  the package is published to a registry. Internal-only monorepo
+  consumption via `workspace:*` is the only path that works today.
+* No `dist/` build step exists for either package. Both export raw
+  `.ts` files; consumers must run TypeScript themselves. A real release
+  needs a `tsup` / `tsc` build that emits CJS + ESM + `.d.ts`.
+* React Grab is pinned at `0.1.50` (no `^`). Fine for now; future
+  upgrades will require re-running the bridge spike to confirm Fiber
+  resolution still works.
+
+This is a known gap. The architecture is in place — the bridge
+client, the protocol package, and the page-side listener are all
+implemented and tested. They are not yet packaged for external
+consumption.
+
+### Browser verification status (NOT done in V2.8)
+
+* **Vite React fixture** (`tests/fixtures/react-app/`): happy-dom render
+  + scripted bridge round-trip is tested in
+  `tests/vite-react-source-mapping.test.ts`. **This is not a real
+  browser test.** A full verification requires building the extension
+  with `bun run build` and loading the unpacked `.plasmo/build/chrome-mv3`
+  into Chrome against the running Vite dev server. The fixture is
+  ready; the manual verification step is documented but not
+  automated.
+* **Next.js fixture** (`tests/fixtures/nextjs-fixture/`): only a
+  structural smoke that asserts the bridge-protocol package exports
+  the right constants. **This is not a real browser test.** Next.js
+  dev does not run under the same Bun workspace; the V2 spec's
+  acceptance scenario "Next.js dev application" has not been
+  executed against a live Next.js app.
+* **No CI step** exists that exercises the extension in a real
+  browser via Playwright/Puppeteer. V2 spec's acceptance scenarios
+  1, 2, 3, and 6 are partially covered; scenarios 4–8 are covered at
+  the unit / module level only.
+
+The PR description and progress-tracker must NOT claim the V2
+React/Next verification is complete. It is not.
+
+## V2.8 Post-Hardening Fixes ✅ COMPLETE
+
+Four follow-up fixes pushed to the existing branch after review:
+
+### Fix A — Real global bridge deadline + concurrent batch dispatch
+
+V2.8's bridge handshake only bounded the handshake phase. After
+`BRIDGE_READY`, source-mapping batches ran sequentially with
+`await this.requestBatch(batch)`, each with its own per-batch
+timeout. So a 500-element scan against a hanging bridge could still
+take ~10 seconds (500 / 100 × 2 s).
+
+* After handshake succeeds, all batches dispatch **concurrently**
+  via `Promise.race` against a single `sourceBudgetMs` deadline
+  (default `max(perBatchTimeoutMs × 5, perBatchTimeoutMs)`).
+* Per-batch timeouts still fill their own unresolved ids.
+* If the global deadline fires, the client marks
+  `bridgeStatus='timeout'`. Already-resolved mappings from finished
+  batches **stay**. Late batch responses after the deadline are
+  discarded.
+* New test `'READY then bridge hangs: global deadline preserves
+  partial mappings'` locks the contract.
+
+### Fix B — Preserve partial resolved source mappings on later timeout
+
+The V2.8 scan pipeline applied the bridge response, computed the
+summary, then — if `bridgeStatus !== 'ok'` — looped over every failed
+finding and overwrote its `source` with `fallbackSourceContext()`.
+That destroyed partial results: batch 1 could resolve real React
+sources, batch 2 could time out, and batch 1's resolved mappings
+were silently erased while the summary still claimed them.
+
+* `applySourcesToFindings` gains `preserveExisting`: when set, a
+  finding whose source is already `resolved` / `partial` / `error`
+  keeps it.
+* `scan-pipeline` no longer overwrites sources after a timeout. It
+  recomputes `summary.source*` from the **final** source states so
+  summary counts cannot disagree with the per-card source.
+* New test `'partial resolved mappings survive a later timeout'`
+  locks the contract.
+
+### Fix C — Separate invalid-selector errors from valid no-match findings
+
+`dom-extractor` caught an invalid selector, recorded it as
+`INVALID_SELECTOR`, and then also pushed `{ selector, elements: [] }`
+into the extracted list. `evaluateRules()` interpreted the empty
+element array as a normal "no matching elements" violation, so a
+broken selector produced BOTH a scanner/config error AND a design
+violation, inflating failed counts.
+
+* `extractStyles` now returns `invalidSelectors: Set<string>` and
+  `emptySelectors: Set<string>` separately. Invalid selectors are
+  *filtered out* before evaluation. Empty-match selectors still
+  produce the normal no-match finding.
+* New test `'syntactically invalid selector → INVALID_SELECTOR
+  error AND no design finding'` verifies the distinction.
+* Old misleading test that used `.missing` (a valid selector) is
+  renamed and corrected.
+
+### Fix D — Per-scan getComputedStyle cache
+
+Spec §Performance Rules requires "cache getComputedStyle() per
+element during one scan". V2.8 called `window.getComputedStyle(el)`
+inside the selector loop without caching. With stable scan identity
+fixed in V2.8, this was the next performance gap: one DOM element
+matching five selectors would force five `getComputedStyle` reads.
+
+* `dom-extractor` now owns a per-call `StyleCache` (WeakMap-keyed).
+  Every element is read exactly once per scan.
+* `uniqueStyleReads` is reported on the extraction result so tests
+  can verify.
+* New tests `'same element matched by multiple selectors reads
+  getComputedStyle once'` and `'style cache does not leak across
+  scans'` lock the contract.
+
+`bun run typecheck` clean. `bun test` **210/210**. `bun run build`
+green.
+
 ## V2.7 — Final Verification ✅ COMPLETE## V2.7 — Final Verification ✅ COMPLETE
 
 **Acceptance scenarios**:

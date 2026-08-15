@@ -131,8 +131,8 @@ timeout, **150 ms handshake timeout** for bridge capability detection.
 * `AuditFinding.findingId` is stable per scan; the same `ruleId` produces many `findingId`s. `ruleId` is the rule identity only.
 * `contents/element-identity.ts` exposes `ScanIdentityRegistry` (WeakMap-backed, prior-value-preserving).
 * `contents/scan-pipeline.ts` is the new testable core (`runScan`) — the chrome-runtime adapter in `contents/index.ts` no longer contains business logic.
-* `contents/source-bridge-client.ts` runs a `BRIDGE_HELLO` handshake first; result is `bridgeStatus: "ok" | "unavailable" | "timeout"` plus `handshakeOk: boolean`. A scan with hundreds of failing findings and no bridge present completes in under a second.
-* `contents/dom-extractor.ts` returns `{ extracted, scannedElements, errors }`. The errors array is the source of every `INVALID_SELECTOR` entry on `report.errors`.
+* `contents/source-bridge-client.ts` runs a `BRIDGE_HELLO` handshake first. After the handshake, batches dispatch concurrently under a single global deadline (`sourceBudgetMs`). Resolved mappings from finished batches survive a global timeout.
+* `contents/dom-extractor.ts` returns `{ extracted, scannedElements, errors, invalidSelectors, emptySelectors, uniqueStyleReads }`. `invalidSelectors` are filtered out before evaluation; `emptySelectors` still produce the normal no-match finding. A per-scan `StyleCache` (WeakMap-keyed) ensures `getComputedStyle()` is read once per element.
 * `packages/bridge-protocol/src/index.ts` adds `BRIDGE_HELLO`, `BRIDGE_READY`, `DEFAULT_HANDSHAKE_TIMEOUT_MS`, `BRIDGE_PROTOCOL_VERSION`, validators `isBridgeHello` / `isBridgeReady`. Version bumped to 0.2.0.
 * `packages/react-bridge/src/message-listener.ts` answers `BRIDGE_READY` on every `BRIDGE_HELLO` it sees.
 * `popup/index.tsx` renders `report.errors` entries with their `[CODE]` badge and renders the named `ScanError` from a chrome-side failure.
@@ -140,3 +140,36 @@ timeout, **150 ms handshake timeout** for bridge capability detection.
 * `report/format-prompt.ts` references `findingId` in each finding heading so the coding agent can grep for it.
 
 `context/progress-tracker.md` tracks the migration in full under the **V2.8 — Architecture Hardening** section.
+
+## Release status (honest)
+
+The bridge packages are **internal-only** today. `@ui-scanner/bridge-protocol` and `@ui-scanner/react-bridge` both have `"private": true` and `"main": "./src/index.ts"` — they are consumed only through the Bun workspace symlink in this repo. They are **not installable** by a user's React project via `npm install @ui-scanner/react-bridge`. A release would require:
+
+* Removing `private: true` from both package.jsons.
+* Adding a `dist/` build step (tsup or tsc) that emits ESM + CJS + `.d.ts`.
+* Pointing `main` and `types` at the compiled output.
+* Publishing to a registry.
+
+The spec called `@ui-scanner/react-bridge` "a development npm package that the user's React project installs during dev". That install path is **not** available today.
+
+## Browser verification status (honest)
+
+* **Vite React fixture**: `tests/fixtures/react-app/` builds, the
+  `tests/vite-react-source-mapping.test.ts` exercises it through
+  happy-dom + a scripted bridge. This is a **simulated bridge**, not
+  the real `react-grab`-backed adapter. Real Fiber resolution has
+  not been exercised end-to-end against a live Vite dev server in
+  Chrome.
+* **Next.js fixture**: `tests/fixtures/nextjs-fixture/` is a
+  structural stub. Only a structural smoke test asserts the
+  bridge-protocol constants are exported. Next.js dev has **not**
+  been started, the extension has **not** been loaded into Chrome
+  against it, and the V2 spec's "Next.js dev application" acceptance
+  scenario is **not** verified.
+* **No browser CI**: there is no Playwright/Puppeteer step in
+  `bun run check`. Every browser-side acceptance scenario from the
+  V2 spec is either untested or covered only at the unit/module
+  level.
+
+PR descriptions and reviewer-facing summaries must NOT claim
+"V2 React/Next verified". They are not.
