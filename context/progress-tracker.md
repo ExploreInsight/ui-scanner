@@ -73,9 +73,90 @@ _None_
 
 ## Next Up
 
-_V2.7 — Final verification (in progress)._
+_V2.8 — Architecture hardening (in progress)._
 
-## V2.7 — Final Verification ✅ COMPLETE
+## V2.8 — Architecture Hardening (this branch) ✅ COMPLETE
+
+Branch: `fix/v2-architecture-hardening` (target: `v2`)
+
+Six clean commits by concern:
+
+1. `feat(v2.8): adopt V2 spec data model + finding identity + named scan errors`
+2. `feat(v2.8): stable element identity per scan + preserve/restore attribute`
+3. `feat(v2.8): bridge handshake protocol with bounded global timeout`
+4. `feat(v2.8): scan pipeline extracted + named ScanError propagation`
+5. `feat(v2.8): popup surfaces per-error ScanError entries from report`
+6. `test(v2.8): Vite + Next.js source-mapping smoke tests`
+
+### Architectural inconsistencies found
+
+| # | Issue | Where | Fix |
+| - | ----- | ----- | --- |
+| 1 | `DriftResult`/`DriftReport` (V1 names) instead of `AuditFinding`/`AuditReport` | `rules/types.ts`, downstream modules | Renamed. `DriftResult` is gone. `AuditFinding` gains `findingId` and loses `selector` per spec. |
+| 2 | `ruleId` was used as identity for both rule and finding. The V2.7 fix removed the scanId suffix but never introduced a separate `findingId`. | `rules/evaluate-rules.ts` | `findingId = ruleId:scanId` (or `ruleId:no-match:<hash>` for unfindable elements). |
+| 3 | React keys depended on `ruleId` alone; many findings of the same rule collided. | `popup/index.tsx` | Keyed on `findingId` directly. |
+| 4 | Scanner error was a free `error?: string` field that the popup ignored — failed scans rendered as zero findings. | `contents/types.ts`, `popup/index.tsx` | Replaced with `ScanError { code, message, detail }` union of named codes (`SCAN_FAILED`, `RULE_VALIDATION_FAILED`, `INVALID_SELECTOR`, `BRIDGE_UNAVAILABLE`, `BRIDGE_TIMEOUT`, `SOURCE_MAPPING_FAILED`, `REPORT_FORMAT_FAILED`, `NO_ACTIVE_TAB`, `CONTENT_SCRIPT_MISSING`). |
+| 5 | Invalid selectors were silently swallowed inside the extractor — one bad selector meant zero findings for that rule with no error anywhere. | `contents/dom-extractor.ts` | Extractor now returns `errors[]` per selector and stamps `INVALID_SELECTOR` onto `report.errors`. |
+| 6 | Bridge absence still took `perBatchTimeoutMs × batches` to declare unavailable. A 500-element scan without a bridge took ~10s in the worst case. | `contents/source-bridge-client.ts` | Added `BRIDGE_HELLO` / `BRIDGE_READY` handshake with `DEFAULT_HANDSHAKE_TIMEOUT_MS = 150`. Verified a 500-id scan with no bridge stays under 1 s. |
+| 7 | Each matched element got a fresh scan-id per selector, so an element matching three selectors had its identity rewritten. `data-ui-audit-scan-id` was overwritten blindly and the cleanup `removeAttribute` destroyed any pre-existing value. | `contents/element-identity.ts`, `contents/dom-extractor.ts` | New `ScanIdentityRegistry` keeps `WeakMap<Element, scanId>` per scan and tracks prior attribute values; `clearAll()` restores the prior value if it existed, otherwise removes the attribute. |
+| 8 | `evaluateRules` (pure rule module) imported `ExtractedStyles` from `contents/types` — pure module depended on extension-only types. | `rules/evaluate-rules.ts` | Stripped the import. `runScan` in `contents/scan-pipeline.ts` is the only path that bridges DOM and evaluator. |
+| 9 | `DriftReport` lacked the spec's `schemaVersion`, `summary`, `viewport`, `ruleSource`, `rulesEvaluated`, `elementsEvaluated` blocks. | `rules/types.ts`, `rules/evaluate-rules.ts` | `AuditReport` now carries all of these. `schemaVersion` is the literal `2`. |
+| 10 | Bridge client was constructed inside the chrome-runtime handler — no way to inject it in tests. | `contents/index.ts`, `contents/scan-pipeline.ts` | Split into `contents/scan-pipeline.ts` (testable `runScan` function) and a thin chrome-runtime adapter in `contents/index.ts`. |
+| 11 | Scanner never reported errors at the bridge boundary specifically — only the generic `bridgeStatus === "ok"` boolean hid whether a failure was timeout, unavailable, or thrown. | `contents/scan-pipeline.ts` | Errors of each kind propagate as named `ScanError` entries on `report.errors`. |
+
+### Bugs found
+
+* `evaluateOne` always set `actual` from `element.styles[property]`, ignoring the comparator's normalization pipeline. Fixed by reusing `readProperty` for the actual value while preserving the raw pre-normalization string in the record's `actual` for display.
+* `applySourcesToFindings` was rewriting `source` on every finding — including passed findings. Now respects `failedOnly` and only stamps failed findings with bridge responses (passed findings keep their baseline `fallbackSourceContext()`).
+* `SourceBridgeClient.requestBatch` was setting `bridgeStatus: "unavailable"` on the timeout-resolve path, which was wrong (unavailable means no listener at all; timeout means listener present but slow). Now sets `bridgeStatus: "timeout"`.
+* `Comparator` type did not declare `tolerance?: number`, so the call `comparator(actual, expected, rule.tolerance)` inside `evaluateOne` failed TypeScript checks until the call site was reduced to `(actual, expected)`. The dirty worktree had added the third argument; this branch fixes the registry too.
+
+### Root causes
+
+* V2.5/V2.6/V2.7 each grew incrementally without touching `evaluateOne` and `audit-report` shapes, so V1 type names survived alongside V2 plumbing.
+* The bridge-protocol package was introduced to provide shared types, but the **client** that consumed it was never moved out of the chrome-runtime handler, which made test coverage of the bridge impossible.
+* `runScan` was treated as fire-and-forget — failures produced an empty `DriftReport`, indistinguishable from a successful "no findings" run. The popup only had one error path (catch on `chrome.tabs.sendMessage`) which never handled the report's own shape.
+* Cleanup paths were written before any test asserted the inspected page's state. The V2.7 bug postmortem (#3 in progress-tracker) found one symptomatic case but the underlying re-entrancy issue with attribute overwrites wasn't caught.
+
+### Important refactors
+
+* `RunScanInput` / `RunScanResult` / `RunScan` extracted from `contents/index.ts`. The `runScan` function takes `{ selectors, properties, rules, ruleSource? }` plus optional `bridgeClient` and `context`. This is the function every integration test now exercises.
+* `ScanIdentityRegistry` replaces the bare `attachScanId` / `clearScanIds` calls in the hot path. Legacy exports remain for narrow back-compat but the recommended path is the registry.
+* `applySourcesToFindings` now returns an `ApplySourcesResult` with `resolved/partial/unavailable/error/bridgeError` counters, and the caller is responsible for stamping `report.summary.source*`. Pass-through cases (zero failures) still stamp every finding with a fallback so `report.findings[i].source.status` is always defined.
+* `DriftReport` → `AuditReport` rename, plus the addition of `errors: ScanError[]` so a failed scan never appears identical to a successful zero-finding scan.
+* The bridge-protocol package gained `BRIDGE_HELLO`, `BRIDGE_READY`, the `BridgeReady` interface, the `BridgeHello` interface, `isBridgeHello` / `isBridgeReady` validators, `DEFAULT_HANDSHAKE_TIMEOUT_MS`, and `BRIDGE_PROTOCOL_VERSION`. Version bumped to 0.2.0.
+
+### Tests added (39 new across 4 files)
+
+* `tests/identity-stability.test.ts` — 10 tests covering `ScanIdentityRegistry`: preserve prior `data-ui-audit-scan-id`, remove when no prior, stable id across selectors, dedup within a scan.
+* `tests/scan-errors.test.ts` — 6 tests covering invalid selector → `INVALID_SELECTOR`, success with zero failures, simulated extraction crash, bridge unavailable, partial bridge response, rule grouping using real evaluator output.
+* `tests/source-bridge-client.test.ts` — 10 tests covering handshake first, bounded handshake timeout independent of batch timeout, post-handshake batching, dedup, request id mismatch is ignored, large id set bounded by handshake not per-batch.
+* `tests/vite-react-source-mapping.test.ts` — 4 tests covering the Vite fixture happy-dom render, full scan → bridge round-trip with a `ScriptedBridge`, Next.js fixture structural smoke.
+
+`bun run typecheck` is clean. `bun test` passes **205/205**. `bun run build` (plasmo + tailwind) compiles the extension with no new warnings beyond the pre-existing "no icon found".
+
+### Verification status
+
+| Command | Result |
+| ------- | ------ |
+| `bun run typecheck` | clean |
+| `bun test` | 205/205 pass (up from V2.7's 172) |
+| `bun run build` | green (plasmo MV3 + tailwind) |
+
+### Spec deviations
+
+* **None mandated by the spec** were introduced. The V2 spec (context/features/v2-react-aware-guardrail-audit-spec.md) was treated as the source of truth.
+* One **aliasing** decision: `SourceContext` is imported both from `@ui-scanner/bridge-protocol` and from `source-mapping/types.ts`. The latter re-exports from the bridge-protocol package to keep `applySourcesToFindings` and friends reachable without callers depending on the bridge package directly.
+* `tolerance` semantics for `exact` comparator follow the V2.7 dirty fix (numeric differences within `tolerance`; non-numeric fall back to string equality). The spec didn't pin tolerance for `exact`; this is the smallest deterministic interpretation.
+
+### Remaining V2 limitations
+
+* End-to-end React source mapping still depends on `react-grab@0.1.50` resolving a Fiber for the matched node. The bridge package is the adapter; if `react-grab` returns a Fiber, `getSourceContext` resolves it; otherwise it returns `{ status: "unavailable" }` (or `{ status: "error" }` if it throws). Verified at the bridge-protocol level but not in a real browser against a real React app — that requires manual Chrome load.
+* The `Vue`, `Svelte`, and other-framework adapters are out of V2 scope.
+* `findElementInReactTree` is exposed but currently unused by the popup. Future iterations can use it for source-status pre-rendering.
+* Plasmo manifest still uses `activeTab` + `storage`; no new permissions required.
+
+## V2.7 — Final Verification ✅ COMPLETE## V2.7 — Final Verification ✅ COMPLETE
 
 **Acceptance scenarios**:
 

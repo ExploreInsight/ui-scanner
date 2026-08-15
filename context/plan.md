@@ -108,3 +108,25 @@ Eight acceptance scenarios verified by automated tests + manual fixtures:
 8. New V2 rule files — covered by `tests/migrate-rule.test.ts` and existing fixtures
 
 Run `bun run typecheck && bun run test && bun run build` before each phase is marked complete. Update all documentation before V2 is final.
+
+### V2.8 — Architecture Hardening
+
+Branched from `v2` as `fix/v2-architecture-hardening`. Each step was
+committed independently and is reviewable on its own:
+
+1. **Data model** — adopt `AuditFinding` / `AuditReport` / `ScanError` per spec §Data Types; introduce `findingId`. Drop `DriftResult` and `DriftReport` entirely.
+2. **Stable element identity** — `ScanIdentityRegistry` (WeakMap-backed) replaces per-call `attachScanId`. Preserves and restores any pre-existing `data-ui-audit-scan-id`.
+3. **Bridge handshake** — `BRIDGE_HELLO` / `BRIDGE_READY` with `DEFAULT_HANDSHAKE_TIMEOUT_MS = 150 ms`. A 500-finding scan without a bridge completes in well under one second.
+4. **Scan pipeline extracted** — `contents/scan-pipeline.ts` (`runScan`) owns the full pipeline; `contents/index.ts` becomes a thin chrome-runtime adapter. Named `ScanError` codes propagate via `report.errors`.
+5. **Popup surfaces report.errors** — each named code is rendered with a `[CODE]` badge.
+6. **Fixture smoke** — `tests/vite-react-source-mapping.test.ts` exercises the Vite fixture DOM through real `runScan` against a scripted bridge. A structural smoke validates the Next.js bridge-protocol imports.
+
+Run after every step:
+
+```bash
+bun run typecheck
+bun test
+bun run build
+```
+
+Update `context/progress-tracker.md` and `context/architecture.md` after every step.
