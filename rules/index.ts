@@ -19,11 +19,18 @@ export {
 export type { SpacingSides } from "./normalize"
 export type {
   DesignRule,
-  DriftReport,
-  DriftResult,
+  AuditFinding,
+  AuditReport,
+  AuditSchemaVersion,
   ElementIdentity,
   ElementStyles,
+  ReportSummary,
+  ReportViewport,
   RuleCategory,
   RuleOperator,
   RuleSeverity,
+  RuleSourceKind,
+  ScanError,
+  ScanErrorCode,
 } from "./types"
+export { SCAN_ERROR_CODES, isScanErrorCode } from "./types"

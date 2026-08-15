@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 // ** import types
-import type { DriftResult } from "../rules/types"
+import type { AuditFinding } from "../rules/types"
 
 // ** import lib
 import {
@@ -10,12 +10,16 @@ import {
 } from "../source-mapping"
 
 function makeFinding(
-  partial: Partial<DriftResult> & { scanId?: string; passed: boolean },
-): DriftResult {
+  partial: Partial<AuditFinding> & {
+    scanId?: string
+    passed: boolean
+    source?: AuditFinding["source"]
+  },
+): AuditFinding {
   return {
+    findingId: partial.findingId ?? `${partial.ruleId ?? "rule-1"}:${partial.scanId ?? "no-id"}`,
     ruleId: partial.ruleId ?? "rule-1",
     passed: partial.passed,
-    selector: partial.selector ?? "h1",
     property: partial.property ?? "font-size",
     expected: partial.expected ?? "16px",
     actual: partial.actual ?? null,
@@ -33,7 +37,7 @@ function makeFinding(
           bounds: { x: 0, y: 0, width: 0, height: 0 },
         }
       : null,
-    source: null,
+    source: partial.source ?? { status: "unavailable" },
   }
 }
 
@@ -74,30 +78,31 @@ describe("applySourcesToFindings", () => {
         },
       ],
     ])
-    applySourcesToFindings(findings, sources)
+    const result = applySourcesToFindings(findings, sources, { failedOnly: true })
     expect(findings[0]?.source).toEqual({
       status: "resolved",
       componentName: "Header",
       filePath: "/Header.tsx",
     })
+    expect(result.resolved).toBe(1)
   })
 
   test("uses fallback for missing scanId", () => {
     const findings = [makeFinding({ passed: false })]
-    applySourcesToFindings(findings, new Map())
+    applySourcesToFindings(findings, new Map(), { failedOnly: true })
     expect(findings[0]?.source).toEqual({ status: "unavailable" })
   })
 
   test("uses fallback when scanId not in map", () => {
     const findings = [makeFinding({ scanId: "ua-missing", passed: false })]
-    applySourcesToFindings(findings, new Map())
+    applySourcesToFindings(findings, new Map(), { failedOnly: true })
     expect(findings[0]?.source).toEqual({ status: "unavailable" })
   })
 
-  test("does not modify finding when source is null but element exists", () => {
-    const finding = makeFinding({ scanId: "ua-1", passed: false })
-    const findings = [finding]
-    applySourcesToFindings(findings, new Map())
+  test("does not attach sources to passed findings when failedOnly", () => {
+    const passed = makeFinding({ scanId: "ua-1", passed: true })
+    const findings = [passed]
+    applySourcesToFindings(findings, new Map(), { failedOnly: true })
     expect(findings[0]?.source).toEqual({ status: "unavailable" })
   })
 })

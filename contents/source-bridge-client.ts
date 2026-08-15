@@ -9,6 +9,7 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_ELEMENT_IDS_PER_REQUEST,
   SOURCE_MAPPING_REQUEST,
+  fallbackSourceContext,
   isSourceMappingResponse,
 } from "@ui-scanner/bridge-protocol"
 
@@ -17,9 +18,12 @@ export interface SourceBridgeClientOptions {
   maxIdsPerRequest?: number
 }
 
+export type BridgeStatus = "ok" | "unavailable" | "timeout"
+
 export interface SourceBridgeResult {
   sources: Map<string, SourceContext>
   timedOut: boolean
+  bridgeStatus: BridgeStatus
 }
 
 export class SourceBridgeClient {
@@ -35,7 +39,9 @@ export class SourceBridgeClient {
 
   async requestSources(elementIds: string[]): Promise<SourceBridgeResult> {
     const sources = new Map<string, SourceContext>()
-    if (elementIds.length === 0) return { sources, timedOut: false }
+    if (elementIds.length === 0) {
+      return { sources, timedOut: false, bridgeStatus: "ok" }
+    }
 
     const uniqueIds = Array.from(new Set(elementIds))
     const batches: string[][] = []
@@ -44,18 +50,28 @@ export class SourceBridgeClient {
     }
 
     let timedOut = false
+    let anyResponse = false
+
     for (const batch of batches) {
       const result = await this.requestBatch(batch)
       for (const [id, source] of result.sources) {
         sources.set(id, source)
       }
       if (result.timedOut) timedOut = true
+      if (result.bridgeStatus === "ok") anyResponse = true
     }
 
-    return { sources, timedOut }
+    const bridgeStatus: BridgeStatus = timedOut
+      ? "timeout"
+      : anyResponse
+        ? "ok"
+        : "unavailable"
+    return { sources, timedOut, bridgeStatus }
   }
 
-  private requestBatch(elementIds: string[]): Promise<SourceBridgeResult> {
+  private requestBatch(
+    elementIds: string[],
+  ): Promise<{ sources: Map<string, SourceContext>; timedOut: boolean; bridgeStatus: "ok" | "timeout" }> {
     return new Promise((resolve) => {
       const requestId = `ua-req-${++this.nextRequestId}`
       const request: SourceMappingRequest = {
@@ -69,7 +85,10 @@ export class SourceBridgeClient {
 
       const handler = (event: MessageEvent): void => {
         if (settled) return
-        if (!isSourceMappingResponse(event.data, requestId)) return
+        if (!isSourceMappingResponse(event.data, requestId)) {
+          // Either wrong shape or wrong id — treat as "no response".
+          return
+        }
         settled = true
         window.removeEventListener("message", handler)
         clearTimeout(timer)
@@ -79,10 +98,10 @@ export class SourceBridgeClient {
         }
         for (const id of elementIds) {
           if (!sources.has(id)) {
-            sources.set(id, { status: "unavailable" })
+            sources.set(id, fallbackSourceContext())
           }
         }
-        resolve({ sources, timedOut: false })
+        resolve({ sources, timedOut: false, bridgeStatus: "ok" })
       }
 
       const timer = setTimeout(() => {
@@ -91,9 +110,9 @@ export class SourceBridgeClient {
         window.removeEventListener("message", handler)
         const sources = new Map<string, SourceContext>()
         for (const id of elementIds) {
-          sources.set(id, { status: "unavailable" })
+          sources.set(id, fallbackSourceContext())
         }
-        resolve({ sources, timedOut: true })
+        resolve({ sources, timedOut: true, bridgeStatus: "timeout" })
       }, this.timeoutMs)
 
       window.addEventListener("message", handler)

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 // ** import types
-import type { DesignRule, ElementIdentity, ElementStyles } from "../rules/types"
+import type { AuditReport, DesignRule, ElementIdentity, ElementStyles } from "../rules/types"
 
 // ** import lib
 import { evaluateRules } from "../rules/evaluate-rules"
@@ -46,12 +46,24 @@ function makeRule(partial: Partial<DesignRule>): DesignRule {
   }
 }
 
+function opts(extra: Record<string, unknown> = {}): { url: string; viewport: AuditReport["viewport"]; ruleSource: "default" } {
+  return {
+    url: URL,
+    viewport: { width: 0, height: 0, devicePixelRatio: 0 },
+    ruleSource: "default",
+    ...extra,
+  }
+}
+
 describe("evaluateRules", () => {
-  test("returns empty report when no rules", () => {
-    const report = evaluateRules([], [], URL)
-    expect(report.results).toEqual([])
+  test("returns empty AuditReport when no rules", () => {
+    const report = evaluateRules([], [], opts())
+    expect(report.findings).toEqual([])
     expect(report.url).toBe(URL)
     expect(typeof report.timestamp).toBe("number")
+    expect(report.schemaVersion).toBe(2)
+    expect(report.summary.passed).toBe(0)
+    expect(report.summary.failed).toBe(0)
   })
 
   test("emits one failed finding when no matching elements", () => {
@@ -60,11 +72,12 @@ describe("evaluateRules", () => {
       selector: ".missing",
       property: "color",
     })
-    const report = evaluateRules([rule], [], URL)
-    expect(report.results).toHaveLength(1)
-    expect(report.results[0]?.passed).toBe(false)
-    expect(report.results[0]?.actual).toBeNull()
-    expect(report.results[0]?.description).toContain("no matching elements")
+    const report = evaluateRules([rule], [], opts())
+    expect(report.findings).toHaveLength(1)
+    expect(report.findings[0]?.passed).toBe(false)
+    expect(report.findings[0]?.actual).toBeNull()
+    expect(report.findings[0]?.description).toContain("no matching elements")
+    expect(report.summary.failed).toBe(1)
   })
 
   test("exact operator passes on equal values", () => {
@@ -87,9 +100,10 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(true)
-    expect(report.results[0]?.actual).toBe("16px")
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(true)
+    expect(report.findings[0]?.actual).toBe("16px")
+    expect(report.summary.passed).toBe(1)
   })
 
   test("regex operator passes on regex match", () => {
@@ -108,8 +122,8 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(true)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(true)
   })
 
   test("regex operator fails on non-match", () => {
@@ -128,8 +142,8 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(false)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(false)
   })
 
   test("oneOf operator passes when actual in list", () => {
@@ -151,8 +165,8 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(true)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(true)
   })
 
   test("exists operator fails on null", () => {
@@ -169,8 +183,8 @@ describe("evaluateRules", () => {
         elements: [makeElement({ tag: "main", styles: {} })],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(false)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(false)
   })
 
   test("exists operator passes when value present", () => {
@@ -189,8 +203,8 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(true)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(true)
   })
 
   test("emits one finding per matching element", () => {
@@ -211,11 +225,13 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results).toHaveLength(3)
-    expect(report.results[0]?.passed).toBe(true)
-    expect(report.results[1]?.passed).toBe(false)
-    expect(report.results[2]?.passed).toBe(true)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings).toHaveLength(3)
+    expect(report.findings[0]?.passed).toBe(true)
+    expect(report.findings[1]?.passed).toBe(false)
+    expect(report.findings[2]?.passed).toBe(true)
+    expect(report.summary.passed).toBe(2)
+    expect(report.summary.failed).toBe(1)
   })
 
   test("attaches element identity to each finding", () => {
@@ -238,16 +254,18 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    const result = report.results[0]
-    expect(result?.element).toEqual(identity)
-    expect(result?.selector).toBe("td")
+    const report = evaluateRules([rule], styles, opts())
+    const finding = report.findings[0]
+    expect(finding?.element).toEqual(identity)
+    expect(finding?.element?.cssPath).toBe(
+      "html > body > table > tr:nth-of-type(1) > td:nth-of-type(1)",
+    )
   })
 
   test("no-matching-elements finding has null element", () => {
     const rule = makeRule({ id: "no-match", selector: ".missing" })
-    const report = evaluateRules([rule], [], URL)
-    expect(report.results[0]?.element).toBeNull()
+    const report = evaluateRules([rule], [], opts())
+    expect(report.findings[0]?.element).toBeNull()
   })
 
   test("unknown operator produces failed finding", () => {
@@ -256,7 +274,6 @@ describe("evaluateRules", () => {
       operator: "exact",
       expected: "16px",
     })
-    // mutate to unknown operator
     ;(rule as unknown as { operator: string }).operator = "made-up"
     const styles = [
       {
@@ -266,7 +283,166 @@ describe("evaluateRules", () => {
         ],
       },
     ]
-    const report = evaluateRules([rule], styles, URL)
-    expect(report.results[0]?.passed).toBe(false)
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(false)
+  })
+
+  test("ruleId stays clean so findings of the same rule share it", () => {
+    const rule = makeRule({
+      id: "multi-id",
+      selector: "td",
+      property: "padding",
+      operator: "exact",
+      expected: "8px",
+    })
+    const styles = [
+      {
+        selector: "td",
+        elements: [
+          makeElement({
+            tag: "td",
+            styles: { padding: "8px" },
+            index: 0,
+            identity: makeIdentity({ scanId: "ua-1-aaa111" }),
+          }),
+          makeElement({
+            tag: "td",
+            styles: { padding: "0px" },
+            index: 1,
+            identity: makeIdentity({ scanId: "ua-2-bbb222" }),
+          }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings).toHaveLength(2)
+    expect(report.findings.every((r) => r.ruleId === "multi-id")).toBe(true)
+  })
+
+  test("findingId is unique per failing element", () => {
+    const rule = makeRule({
+      id: "multi-id",
+      selector: "td",
+      property: "padding",
+      operator: "exact",
+      expected: "8px",
+    })
+    const styles = [
+      {
+        selector: "td",
+        elements: [
+          makeElement({
+            tag: "td",
+            styles: { padding: "0px" },
+            identity: makeIdentity({ scanId: "ua-1-aaa111" }),
+          }),
+          makeElement({
+            tag: "td",
+            styles: { padding: "4px" },
+            identity: makeIdentity({ scanId: "ua-2-bbb222" }),
+          }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings).toHaveLength(2)
+    expect(report.findings[0]?.findingId).not.toBe(report.findings[1]?.findingId)
+    expect(report.findings[0]?.findingId).toBe("multi-id:ua-1-aaa111")
+    expect(report.findings[1]?.findingId).toBe("multi-id:ua-2-bbb222")
+  })
+
+  test("three elements failing same rule produce three distinct findingIds sharing ruleId", () => {
+    const rule = makeRule({
+      id: "btn-radius",
+      selector: "button",
+      property: "border-radius",
+      operator: "exact",
+      expected: "8px",
+    })
+    const styles = [
+      {
+        selector: "button",
+        elements: Array.from({ length: 3 }, (_, i) =>
+          makeElement({
+            tag: "button",
+            styles: { "border-radius": "0px" },
+            identity: makeIdentity({ scanId: `ua-1-scan${i}` }),
+          }),
+        ),
+      },
+    ]
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings).toHaveLength(3)
+    const findingIds = report.findings.map((r) => r.findingId)
+    expect(new Set(findingIds).size).toBe(3)
+    expect(report.findings.every((r) => r.ruleId === "btn-radius")).toBe(true)
+    expect(report.summary.failed).toBe(3)
+  })
+
+  test("exact operator respects numeric tolerance", () => {
+    const rule = makeRule({
+      id: "tol-exact",
+      selector: "h1",
+      property: "font-size",
+      operator: "exact",
+      expected: "16px",
+      tolerance: 2,
+    })
+    const styles = [
+      {
+        selector: "h1",
+        elements: [
+          makeElement({ tag: "h1", styles: { "font-size": "17px" } }),
+          makeElement({ tag: "h1", styles: { "font-size": "20px" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(true)
+    expect(report.findings[1]?.passed).toBe(false)
+  })
+
+  test("range operator expands bounds by tolerance", () => {
+    const rule = makeRule({
+      id: "tol-range",
+      selector: "h1",
+      property: "font-size",
+      operator: "range",
+      expected: { min: 14, max: 16 },
+      tolerance: 2,
+    })
+    const styles = [
+      {
+        selector: "h1",
+        elements: [
+          makeElement({ tag: "h1", styles: { "font-size": "17px" } }),
+          makeElement({ tag: "h1", styles: { "font-size": "20px" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(true)
+    expect(report.findings[1]?.passed).toBe(false)
+  })
+
+  test("exact with tolerance falls back to string equality for non-numeric values", () => {
+    const rule = makeRule({
+      id: "tol-string",
+      selector: "h1",
+      property: "font-family",
+      operator: "exact",
+      expected: "Arial",
+      tolerance: 2,
+    })
+    const styles = [
+      {
+        selector: "h1",
+        elements: [
+          makeElement({ tag: "h1", styles: { "font-family": "Helvetica" } }),
+        ],
+      },
+    ]
+    const report = evaluateRules([rule], styles, opts())
+    expect(report.findings[0]?.passed).toBe(false)
   })
 })

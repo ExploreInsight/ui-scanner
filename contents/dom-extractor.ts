@@ -6,6 +6,7 @@ import {
   attachScanId,
   captureIdentity,
   makeScanId,
+  ScanContext,
 } from "./element-identity"
 
 export interface ExtractionResult {
@@ -16,6 +17,7 @@ export interface ExtractionResult {
 export function extractStyles(
   selectors: string[],
   properties: string[],
+  _context?: ScanContext,
 ): ExtractionResult {
   const extracted: ExtractedStyles[] = []
   const scannedElements: Element[] = []

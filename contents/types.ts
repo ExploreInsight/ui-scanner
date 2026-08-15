@@ -48,7 +48,8 @@ export type ScanPageRequest = {
 };
 
 export type ScanPageResponse = {
-  report: import("../rules/types").DriftReport;
+  report: import("../rules/types").AuditReport;
+  error?: import("../rules/types").ScanError;
 };
 
 export function isWireRegex(value: unknown): value is WireRegex {

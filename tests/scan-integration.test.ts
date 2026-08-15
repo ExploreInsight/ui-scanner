@@ -138,10 +138,11 @@ describe("Invalid selectors", () => {
     const styles = [
       { selector: ">>>invalid<<<", elements: [] },
     ]
-    const report = evaluateRules(rules, styles, URL)
-    expect(report.results).toHaveLength(1)
-    expect(report.results[0]?.passed).toBe(false)
-    expect(report.results[0]?.description).toContain("no matching elements")
+    const report = evaluateRules(rules, styles, { url: URL })
+    expect(report.findings).toHaveLength(1)
+    expect(report.findings[0]?.passed).toBe(false)
+    expect(report.findings[0]?.description).toContain("no matching elements")
+    expect(report.summary.failed).toBe(1)
   })
 })
 
@@ -172,9 +173,19 @@ describe("Many matching elements", () => {
         bounds: { x: 0, y: 0, width: 0, height: 0 },
       },
     }))
-    const report = evaluateRules([rule], [{ selector: "td", elements }], URL)
-    expect(report.results).toHaveLength(50)
-    expect(report.results.filter((r) => r.passed)).toHaveLength(25)
-    expect(report.results.filter((r) => !r.passed)).toHaveLength(25)
+    const report = evaluateRules([rule], [{ selector: "td", elements }], { url: URL })
+    expect(report.findings).toHaveLength(50)
+    expect(report.findings.filter((r) => r.passed)).toHaveLength(25)
+    expect(report.findings.filter((r) => !r.passed)).toHaveLength(25)
+    expect(report.summary.passed).toBe(25)
+    expect(report.summary.failed).toBe(25)
+    // All 25 failures share the same ruleId but distinct findingIds.
+    const failedIds = report.findings
+      .filter((r) => !r.passed)
+      .map((r) => r.findingId)
+    expect(new Set(failedIds).size).toBe(25)
+    expect(
+      report.findings.filter((r) => !r.passed).every((r) => r.ruleId === "many"),
+    ).toBe(true)
   })
 })

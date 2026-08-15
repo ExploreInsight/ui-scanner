@@ -1,5 +1,5 @@
 // ** import types
-import type { DriftResult, DriftReport } from "../rules/types"
+import type { AuditFinding, AuditReport } from "../rules/types"
 
 export type GroupBy = "component" | "file" | "rule"
 
@@ -14,12 +14,10 @@ export interface SourceGroup {
     | "unavailable"
     | "error"
     | "no-source"
-  findings: DriftResult[]
+  findings: AuditFinding[]
 }
 
-function statusRank(
-  status: SourceGroup["status"],
-): number {
+function statusRank(status: SourceGroup["status"]): number {
   switch (status) {
     case "resolved":
       return 0
@@ -35,10 +33,10 @@ function statusRank(
 }
 
 function pickGroupKey(
-  result: DriftResult,
+  finding: AuditFinding,
   groupBy: GroupBy,
 ): { key: string; componentName: string | null; filePath: string | null; lineNumber: number | null; status: SourceGroup["status"] } {
-  const source = result.source
+  const source = finding.source
   if (groupBy === "component") {
     const name = source?.componentName ?? "(no component)"
     return {
@@ -60,7 +58,7 @@ function pickGroupKey(
     }
   }
   return {
-    key: result.ruleId,
+    key: finding.ruleId,
     componentName: source?.componentName ?? null,
     filePath: source?.filePath ?? null,
     lineNumber: source?.lineNumber ?? null,
@@ -69,14 +67,14 @@ function pickGroupKey(
 }
 
 export function groupFailedFindings(
-  report: DriftReport,
+  report: AuditReport,
   groupBy: GroupBy,
 ): SourceGroup[] {
-  const failed = report.results.filter((r) => !r.passed)
+  const failed = report.findings.filter((r) => !r.passed)
   const map = new Map<string, SourceGroup>()
 
-  for (const result of failed) {
-    const meta = pickGroupKey(result, groupBy)
+  for (const finding of failed) {
+    const meta = pickGroupKey(finding, groupBy)
     let group = map.get(meta.key)
     if (!group) {
       group = {
@@ -89,7 +87,7 @@ export function groupFailedFindings(
       }
       map.set(meta.key, group)
     }
-    group.findings.push(result)
+    group.findings.push(finding)
   }
 
   return Array.from(map.values()).sort((a, b) => {
@@ -104,13 +102,11 @@ export interface DuplicateCount {
   count: number
 }
 
-export function countDuplicatesByRule(
-  report: DriftReport,
-): DuplicateCount[] {
-  const failed = report.results.filter((r) => !r.passed)
+export function countDuplicatesByRule(report: AuditReport): DuplicateCount[] {
+  const failed = report.findings.filter((r) => !r.passed)
   const map = new Map<string, number>()
-  for (const result of failed) {
-    map.set(result.ruleId, (map.get(result.ruleId) ?? 0) + 1)
+  for (const finding of failed) {
+    map.set(finding.ruleId, (map.get(finding.ruleId) ?? 0) + 1)
   }
   return Array.from(map.entries())
     .map(([ruleId, count]) => ({ ruleId, count }))
@@ -126,7 +122,7 @@ export interface SourceResolutionSummary {
 }
 
 export function summarizeSourceResolution(
-  report: DriftReport,
+  report: AuditReport,
 ): SourceResolutionSummary {
   const summary: SourceResolutionSummary = {
     total: 0,
@@ -135,10 +131,10 @@ export function summarizeSourceResolution(
     unavailable: 0,
     error: 0,
   }
-  for (const result of report.results) {
-    if (result.passed) continue
+  for (const finding of report.findings) {
+    if (finding.passed) continue
     summary.total += 1
-    const status = result.source?.status ?? "unavailable"
+    const status = finding.source?.status ?? "unavailable"
     if (status === "resolved") summary.resolved += 1
     else if (status === "partial") summary.partial += 1
     else if (status === "error") summary.error += 1

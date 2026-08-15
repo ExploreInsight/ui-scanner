@@ -6,6 +6,33 @@ const TEXT_PREVIEW_LIMIT = 50
 
 let scanCounter = 0
 
+export class ScanContext {
+  private entries: Array<{ el: Element; priorValue: string | null }> = []
+
+  register(elements: Iterable<Element>): void {
+    for (const el of elements) {
+      const priorValue = el.getAttribute(SCAN_ID_ATTR)
+      this.entries.push({ el, priorValue })
+    }
+  }
+
+  clearAll(): void {
+    for (const entry of this.entries) {
+      const { el, priorValue } = entry
+      if (priorValue === null) {
+        el.removeAttribute(SCAN_ID_ATTR)
+      } else {
+        el.setAttribute(SCAN_ID_ATTR, priorValue)
+      }
+    }
+    this.entries = []
+  }
+
+  size(): number {
+    return this.entries.length
+  }
+}
+
 export function makeScanId(): string {
   scanCounter += 1
   const random = Math.random().toString(36).slice(2, 8)
@@ -13,7 +40,12 @@ export function makeScanId(): string {
 }
 
 export function attachScanId(el: Element, scanId: string): void {
-  el.setAttribute(SCAN_ID_ATTR, scanId)
+  // Only set if not already present — preserving the original value is
+  // the ScanContext's job. This guard keeps the attribute lifecycle
+  // safe even if a downstream caller forgets to register.
+  if (!el.hasAttribute(SCAN_ID_ATTR)) {
+    el.setAttribute(SCAN_ID_ATTR, scanId)
+  }
 }
 
 export function clearScanIds(elements: Iterable<Element>): void {

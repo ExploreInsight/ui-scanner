@@ -1,4 +1,4 @@
-import type { DriftReport } from "../rules/types"
+import type { AuditReport } from "../rules/types"
 
 export interface ReportContext {
   projectName?: string
@@ -7,11 +7,11 @@ export interface ReportContext {
 }
 
 export interface ReportFormatter {
-  format(report: DriftReport): string
+  format(report: AuditReport): string
   name: string
 }
 
 export interface GroupedViolations {
   category: string
-  violations: DriftReport["results"]
+  violations: AuditReport["findings"]
 }

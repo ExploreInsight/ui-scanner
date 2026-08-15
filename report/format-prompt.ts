@@ -1,5 +1,5 @@
 // ** import types
-import type { DriftReport } from "../rules/types"
+import type { AuditFinding, AuditReport } from "../rules/types"
 
 // ** import lib
 import { summarizeSourceResolution } from "./group-findings"
@@ -16,7 +16,7 @@ function formatLocation(
 }
 
 export function formatPrompt(
-  report: DriftReport,
+  report: AuditReport,
   context?: { projectName?: string },
 ): string {
   const lines: string[] = []
@@ -35,7 +35,7 @@ export function formatPrompt(
   lines.push(`Date: ${new Date(report.timestamp).toISOString()}`)
   lines.push("")
 
-  const failed = report.results.filter((r) => !r.passed)
+  const failed = report.findings.filter((r) => !r.passed)
   if (failed.length === 0) {
     lines.push("No violations found. All rules passed.")
     lines.push("")
@@ -44,9 +44,9 @@ export function formatPrompt(
 
   const sourceSummary = summarizeSourceResolution(report)
   lines.push("Summary:")
-  lines.push(`- ${failed.length} violations`)
+  lines.push(`- ${failed.length} violations across ${report.rulesEvaluated} rule(s)`)
   lines.push(
-    `- ${sourceSummary.resolved} React source locations resolved · ${sourceSummary.unavailable} unavailable`,
+    `- ${sourceSummary.resolved} React source locations resolved · ${sourceSummary.unavailable} unavailable · ${sourceSummary.error} error`,
   )
   lines.push("")
 
@@ -60,16 +60,16 @@ export function formatPrompt(
     )
     lines.push("")
     for (const v of group.findings) {
-      lines.push(`- **${v.description}**`)
+      lines.push(`- **${v.description}** (finding ${v.findingId})`)
       lines.push(`  - Property: \`${v.property}\``)
-      lines.push(`  - Expected: \`${v.expected}\``)
+      lines.push(`  - Expected: \`${JSON.stringify(v.expected)}\``)
       lines.push(`  - Actual: \`${v.actual ?? "null"}\``)
       lines.push(`  - Severity: ${v.severity}`)
       if (v.element?.cssPath) {
         lines.push(`  - Selector: \`${v.element.cssPath}\``)
       }
       lines.push(
-        `  - Fix: Change \`${v.property}\` of \`${v.element?.cssPath ?? v.selector}\` to match "${v.expected}"`,
+        `  - Fix: Change \`${v.property}\` of \`${v.element?.cssPath ?? v.ruleId}\` to match "${v.actual ?? "<expected>"}" → "${typeof v.expected === "string" ? v.expected : JSON.stringify(v.expected)}"`,
       )
       lines.push("")
     }
@@ -88,10 +88,10 @@ interface SourceGroup {
   filePath: string | null
   componentName: string | null
   lineNumber: number | null
-  findings: import("../rules/types").DriftResult[]
+  findings: AuditFinding[]
 }
 
-function groupByFile(findings: import("../rules/types").DriftResult[]): SourceGroup[] {
+function groupByFile(findings: AuditFinding[]): SourceGroup[] {
   const map = new Map<string, SourceGroup>()
   for (const finding of findings) {
     const key = finding.source?.filePath ?? "(no source)"
