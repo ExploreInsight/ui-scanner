@@ -281,26 +281,59 @@ describe("SourceBridgeClient — post-handshake batches", () => {
     void start
   })
 
-  test("per-batch timeout fills unavailable", async () => {
-    // Per-batch timeout is shorter than the global source budget, so
-    // the batch fills with unavailable, and bridgeStatus stays "ok"
-    // because no global deadline fired.
+  test("per-batch timeout produces BRIDGE_TIMEOUT while preserving partial mappings", async () => {
+    // Handshake succeeds. First batch responds in time. Second batch
+    // hangs. Per-batch timeout fires for batch 2 — that batch's
+    // mappings become unavailable. batchStatus = 'timeout' (any real
+    // source-mapping timeout trips the global timeout). batch 1's
+    // resolved mapping stays.
     const client = new SourceBridgeClient({
-      timeoutMs: 30,
-      handshakeTimeoutMs: 50,
+      maxIdsPerRequest: 1,
+      handshakeTimeoutMs: 30,
+      timeoutMs: 50,
       sourceBudgetMs: 5_000,
     })
-    const promise = client.requestSources(["a", "b"])
+    const promise = client.requestSources(["ua-1", "ua-2"])
     await readyBridge()
-    // Skip the source mapping response; let per-batch timeout fire.
+
+    const reqs = posted.filter(
+      (m) => m["type"] === SOURCE_MAPPING_REQUEST,
+    )
+    expect(reqs.length).toBe(2)
+
+    // Resolve only the first batch; let the second batch time out.
+    dispatchResponse({
+      channel: BRIDGE_CHANNEL,
+      type: SOURCE_MAPPING_RESPONSE,
+      requestId: reqs[0]!["requestId"] as string,
+      mappings: [
+        {
+          elementId: "ua-1",
+          source: {
+            status: "resolved",
+            componentName: "First",
+            filePath: "/First.tsx",
+            lineNumber: 1,
+          },
+        },
+      ],
+    })
+
     const result = await promise
-    expect(result.bridgeStatus).toBe("ok")
-    expect(result.timedOut).toBe(false)
-    expect(result.sources.get("a")).toEqual({ status: "unavailable" })
-    expect(result.sources.get("b")).toEqual({ status: "unavailable" })
+    expect(result.bridgeStatus).toBe("timeout")
+    expect(result.timedOut).toBe(true)
+    // Resolved mapping from batch 1 survives the timeout.
+    expect(result.sources.get("ua-1")).toEqual({
+      status: "resolved",
+      componentName: "First",
+      filePath: "/First.tsx",
+      lineNumber: 1,
+    })
+    // Batch 2 timed out → unavailable, but not destroying batch 1.
+    expect(result.sources.get("ua-2")).toEqual({ status: "unavailable" })
   })
 
-  test("ignores responses for different requestId", async () => {
+  test("ignores responses for different requestId; per-batch timeout still fires → BRIDGE_TIMEOUT", async () => {
     const client = new SourceBridgeClient({
       timeoutMs: 30,
       handshakeTimeoutMs: 50,
@@ -322,7 +355,7 @@ describe("SourceBridgeClient — post-handshake batches", () => {
     })
 
     const result = await promise
-    expect(result.bridgeStatus).toBe("ok")
+    expect(result.bridgeStatus).toBe("timeout")
     expect(result.sources.get("a")).toEqual({ status: "unavailable" })
   })
 

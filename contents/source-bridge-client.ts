@@ -13,6 +13,7 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_ELEMENT_IDS_PER_REQUEST,
   SOURCE_MAPPING_REQUEST,
+  chunkElementIds,
   fallbackSourceContext,
   isBridgeReady,
   isSourceMappingResponse,
@@ -108,13 +109,16 @@ export class SourceBridgeClient {
     }
 
     const uniqueIds = Array.from(new Set(elementIds))
-    const batches: string[][] = []
-    for (let i = 0; i < uniqueIds.length; i += this.maxIdsPerRequest) {
-      batches.push(uniqueIds.slice(i, i + this.maxIdsPerRequest))
-    }
+    // chunkElementIds enforces MAX_ELEMENT_IDS_PER_REQUEST per batch
+    // and dedups naturally — the protocol validator rejects batches
+    // larger than the cap, so the sender must chunk first.
+    const batches: string[][] = chunkElementIds(uniqueIds, this.maxIdsPerRequest)
 
     // Run every batch concurrently under one shared deadline.
-    const settled = new Set<string>()
+    // Per the V2 spec, ANY real source-mapping timeout (whether it
+    // comes from the per-batch window or the global source budget)
+    // must produce bridgeStatus='timeout'. Partial mappings from
+    // batches that completed before the deadline stay.
     const mergedSources = new Map<string, SourceContext>()
     let deadlineHit = false
 
@@ -133,9 +137,13 @@ export class SourceBridgeClient {
           // mappings stay untouched in mergedSources.
           return
         }
+        // If a batch timed out, trip the global deadline so any
+        // still-in-flight batches are treated as timed out too.
+        if (result.timedOut) {
+          deadlineHit = true
+        }
         for (const [id, source] of result.sources) {
           mergedSources.set(id, source)
-          settled.add(id)
         }
       }),
     )
