@@ -133,6 +133,15 @@ export function summarizeSourceResolution(
   }
   for (const finding of report.findings) {
     if (finding.passed) continue
+    // Source summary counts only reflect the React bridge outcome.
+    // No-match findings (passed=false with element===null) never had
+    // a chance to map to React — they aren't "unavailable" React
+    // sources, they are "selector matched nothing". They contribute
+    // to summary.total but not to sourceUnavailable.
+    if (finding.element === null) {
+      summary.total += 1
+      continue
+    }
     summary.total += 1
     const status = finding.source?.status ?? "unavailable"
     if (status === "resolved") summary.resolved += 1

@@ -276,14 +276,23 @@ describe("countDuplicatesByRule + evaluator", () => {
 })
 
 describe("summarizeSourceResolution", () => {
-  test("counts each status", () => {
+  test("counts each status for findings with element identity", () => {
     const report = emptyReport()
+    const identity = {
+      scanId: "ua-1",
+      tagName: "h1",
+      cssPath: null,
+      id: null,
+      classNames: [],
+      textPreview: null,
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+    }
     report.findings = [
-      makeFinding({ ruleId: "r1", passed: false, source: { status: "resolved" } }),
-      makeFinding({ ruleId: "r2", passed: false, source: { status: "partial" } }),
-      makeFinding({ ruleId: "r3", passed: false, source: { status: "unavailable" } }),
-      makeFinding({ ruleId: "r4", passed: false, source: { status: "error" } }),
-      makeFinding({ ruleId: "r5", passed: true }),
+      makeFinding({ ruleId: "r1", passed: false, element: identity, source: { status: "resolved" } }),
+      makeFinding({ ruleId: "r2", passed: false, element: identity, source: { status: "partial" } }),
+      makeFinding({ ruleId: "r3", passed: false, element: identity, source: { status: "unavailable" } }),
+      makeFinding({ ruleId: "r4", passed: false, element: identity, source: { status: "error" } }),
+      makeFinding({ ruleId: "r5", passed: true, element: identity }),
     ]
     const summary = summarizeSourceResolution(report)
     expect(summary).toEqual({
@@ -295,9 +304,52 @@ describe("summarizeSourceResolution", () => {
     })
   })
 
-  test("treats missing source as unavailable", () => {
+  test("no-match findings (element===null) do not inflate sourceUnavailable", () => {
+    // Three no-match findings + one real-failed finding with no
+    // source bridge result. The previous contract lumped no-match
+    // findings into sourceUnavailable, inflating that counter and
+    // contradicting the per-card source mapping. They should now
+    // count toward total only.
     const report = emptyReport()
-    report.findings = [makeFinding({ ruleId: "r1", passed: false })]
+    const identity = {
+      scanId: "ua-1",
+      tagName: "h1",
+      cssPath: null,
+      id: null,
+      classNames: [],
+      textPreview: null,
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+    }
+    report.findings = [
+      makeFinding({ ruleId: "no-match-1", passed: false, source: { status: "unavailable" } }),
+      makeFinding({ ruleId: "no-match-2", passed: false, source: { status: "unavailable" } }),
+      makeFinding({ ruleId: "no-match-3", passed: false, source: { status: "unavailable" } }),
+      makeFinding({ ruleId: "real-failed", passed: false, element: identity, source: { status: "unavailable" } }),
+    ]
+    const summary = summarizeSourceResolution(report)
+    expect(summary).toEqual({
+      total: 4,
+      resolved: 0,
+      partial: 0,
+      unavailable: 1,
+      error: 0,
+    })
+  })
+
+  test("missing source on finding with element counts as unavailable", () => {
+    const report = emptyReport()
+    const identity = {
+      scanId: "ua-1",
+      tagName: "h1",
+      cssPath: null,
+      id: null,
+      classNames: [],
+      textPreview: null,
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+    }
+    report.findings = [
+      makeFinding({ ruleId: "r1", passed: false, element: identity }),
+    ]
     const summary = summarizeSourceResolution(report)
     expect(summary).toEqual({
       total: 1,

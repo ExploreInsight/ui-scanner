@@ -81,15 +81,26 @@ describe("formatMarkdown with source", () => {
 
   test("reports source mapping summary", () => {
     const report = emptyReport()
+    const identity = {
+      scanId: "ua-1",
+      tagName: "h1",
+      cssPath: null,
+      id: null,
+      classNames: [],
+      textPreview: null,
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+    }
     report.findings = [
       makeFinding({
         ruleId: "r1",
         passed: false,
+        element: identity,
         source: { status: "resolved" },
       }),
       makeFinding({
         ruleId: "r2",
         passed: false,
+        element: identity,
         source: { status: "unavailable" },
       }),
     ]
