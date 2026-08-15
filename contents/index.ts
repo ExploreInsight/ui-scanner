@@ -9,7 +9,7 @@ import type {
 import { extractStyles } from "./dom-extractor"
 import { evaluateRules } from "../rules/evaluate-rules"
 import { wireToRule } from "./types"
-import { ScanContext } from "./element-identity"
+import { ScanIdentityRegistry } from "./element-identity"
 import { SourceBridgeClient } from "./source-bridge-client"
 import {
   applySourcesToFindings,
@@ -30,7 +30,7 @@ chrome.runtime.onMessage.addListener(
     if (message.type !== "SCAN_PAGE") return
 
     void (async () => {
-      const context = new ScanContext()
+      const context = new ScanIdentityRegistry()
       try {
         const report = await runScanPage(message.rules, context, "default")
         sendResponse({ report })
@@ -99,7 +99,7 @@ function toScanError(e: unknown): ScanError {
 
 async function runScanPage(
   wireRules: WireRule[],
-  context: ScanContext,
+  context: ScanIdentityRegistry,
   ruleSource: RuleSourceKind,
 ): Promise<AuditReport> {
   const rules = wireRules.map(wireToRule)
@@ -118,8 +118,7 @@ async function runScanPage(
     throw err
   }
 
-  const { extracted, scannedElements } = extraction
-  context.register(scannedElements)
+  const { extracted } = extraction
 
   const report = evaluateRules(rules, extracted, {
     url: window.location.href,

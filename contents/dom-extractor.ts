@@ -3,10 +3,8 @@ import type { ExtractedStyles, ElementStyles } from "./types"
 
 // ** import lib
 import {
-  attachScanId,
   captureIdentity,
-  makeScanId,
-  ScanContext,
+  ScanIdentityRegistry,
 } from "./element-identity"
 
 export interface ExtractionResult {
@@ -17,9 +15,10 @@ export interface ExtractionResult {
 export function extractStyles(
   selectors: string[],
   properties: string[],
-  _context?: ScanContext,
+  context: ScanIdentityRegistry,
 ): ExtractionResult {
   const extracted: ExtractedStyles[] = []
+  const scanned = new Set<Element>()
   const scannedElements: Element[] = []
 
   for (const selector of selectors) {
@@ -35,9 +34,11 @@ export function extractStyles(
     const elementStyles: ElementStyles[] = []
 
     elements.forEach((el, index) => {
-      const scanId = makeScanId()
-      attachScanId(el, scanId)
-      scannedElements.push(el)
+      const scanId = context.assign(el)
+      if (!scanned.has(el)) {
+        scanned.add(el)
+        scannedElements.push(el)
+      }
 
       const computed = window.getComputedStyle(el)
       const styles: Record<string, string> = {}
