@@ -27,6 +27,7 @@ function emptyReport(): AuditReport {
       sourceUnavailable: 0,
       sourceError: 0,
     },
+    errors: [],
     findings: [],
   }
 }

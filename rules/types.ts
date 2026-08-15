@@ -103,6 +103,7 @@ export interface AuditReport {
   rulesEvaluated: number
   elementsEvaluated: number
   summary: ReportSummary
+  errors: ScanError[]
   findings: AuditFinding[]
 }
 

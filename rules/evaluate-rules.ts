@@ -127,6 +127,7 @@ export function evaluateRules(
     rulesEvaluated: rules.length,
     elementsEvaluated,
     summary,
+    errors: [],
     findings,
   }
 }
