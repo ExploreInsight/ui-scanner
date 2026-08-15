@@ -27,6 +27,67 @@ const GROUP_OPTIONS: Array<{ value: GroupBy; label: string }> = [
   { value: "rule", label: "Rule" },
 ]
 
+interface PopupErrorInfo {
+  message: string
+  stack?: string
+}
+
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: PopupErrorInfo | null }
+> {
+  override state = { error: null as PopupErrorInfo | null }
+
+  static getDerivedStateFromError(error: unknown): { error: PopupErrorInfo } {
+    const message =
+      error instanceof Error ? error.message : String(error)
+    const stack = error instanceof Error ? error.stack : undefined
+    return { error: { message, stack } }
+  }
+
+  override componentDidCatch(error: unknown, info: React.ErrorInfo): void {
+    // eslint-disable-next-line no-console
+    console.error("popup error boundary caught", error, info)
+  }
+
+  override render(): React.ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="bg-gray-900 text-gray-100 p-4 min-h-screen font-sans">
+          <h1 className="text-lg font-semibold text-red-400 m-0">
+            UI Audit — internal error
+          </h1>
+          <div className="mt-3 px-3 py-2 bg-red-900 rounded-md text-[12px] text-red-300">
+            {this.state.error.message}
+          </div>
+          {this.state.error.stack && (
+            <pre className="mt-2 text-[10px] text-gray-500 whitespace-pre-wrap break-all">
+              {this.state.error.stack}
+            </pre>
+          )}
+          <button
+            className="mt-3 w-full py-2 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-md text-sm"
+            onClick={() => this.setState({ error: null })}
+          >
+            Reset
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
+function isValidReport(value: unknown): value is AuditReport {
+  if (typeof value !== "object" || value === null) return false
+  const r = value as Partial<AuditReport>
+  if (!r.summary || typeof r.summary !== "object") return false
+  if (!Array.isArray(r.findings)) return false
+  if (!Array.isArray(r.errors)) return false
+  if (typeof r.url !== "string") return false
+  return true
+}
+
 function IndexPopup() {
   const [report, setReport] = useState<AuditReport | null>(null)
   const [loading, setLoading] = useState(false)
@@ -67,7 +128,14 @@ function IndexPopup() {
         throw response.error
       }
 
-      setReport(response.report as AuditReport)
+      if (!isValidReport(response.report)) {
+        throw {
+          code: "SCAN_FAILED",
+          message: "content script returned a malformed report",
+        } satisfies ScanError
+      }
+
+      setReport(response.report)
     } catch (e) {
       if (
         typeof e === "object" &&
@@ -91,16 +159,24 @@ function IndexPopup() {
     if (!report) return
 
     let text: string
-    switch (format) {
-      case "raw":
-        text = formatRaw(report)
-        break
-      case "markdown":
-        text = formatMarkdown(report)
-        break
-      case "prompt":
-        text = formatPrompt(report)
-        break
+    try {
+      switch (format) {
+        case "raw":
+          text = formatRaw(report)
+          break
+        case "markdown":
+          text = formatMarkdown(report)
+          break
+        case "prompt":
+          text = formatPrompt(report)
+          break
+      }
+    } catch (e) {
+      setError({
+        code: "REPORT_FORMAT_FAILED",
+        message: e instanceof Error ? e.message : "report format failed",
+      })
+      return
     }
 
     await copyToClipboard(text)
@@ -108,17 +184,17 @@ function IndexPopup() {
     setTimeout(() => setCopied(null), 2000)
   }
 
-  const passCount = report?.summary.passed ?? 0
-  const failCount = report?.summary.failed ?? 0
-  const errors = report?.summary.errors ?? 0
-  const warnings = report?.summary.warnings ?? 0
+  // Defensive reads — every downstream iterator that touches
+  // `report.findings[i].passed` is gated behind these guards so a
+  // malformed response can't blank the popup.
+  const passCount = report?.summary?.passed ?? 0
+  const failCount = report?.summary?.failed ?? 0
+  const errors = report?.summary?.errors ?? 0
+  const warnings = report?.summary?.warnings ?? 0
 
-  const groups: SourceGroup[] = report
-    ? groupFailedFindings(report, groupBy)
-    : []
-
-  const sourceSummary = report ? summarizeSourceResolution(report) : null
-  const duplicates = report ? countDuplicatesByRule(report) : []
+  const groups: SourceGroup[] = report ? safeGroupFailedFindings(report, groupBy) : []
+  const sourceSummary = report ? safeSummarizeSourceResolution(report) : null
+  const duplicates = report ? safeCountDuplicatesByRule(report) : []
 
   return (
     <div className="bg-gray-900 text-gray-100 p-4 min-h-screen font-sans">
@@ -150,7 +226,6 @@ function IndexPopup() {
           </span>
         </div>
       )}
-
 
       {report && report.errors.length > 0 && (
         <div className="mt-3 flex flex-col gap-1">
@@ -287,6 +362,49 @@ function IndexPopup() {
   )
 }
 
+function safeGroupFailedFindings(
+  report: AuditReport,
+  groupBy: GroupBy,
+): SourceGroup[] {
+  try {
+    return groupFailedFindings(report, groupBy)
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("groupFailedFindings threw", e)
+    return []
+  }
+}
+
+function safeSummarizeSourceResolution(
+  report: AuditReport,
+): ReturnType<typeof summarizeSourceResolution> {
+  try {
+    return summarizeSourceResolution(report)
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("summarizeSourceResolution threw", e)
+    return {
+      total: 0,
+      resolved: 0,
+      partial: 0,
+      unavailable: 0,
+      error: 0,
+    }
+  }
+}
+
+function safeCountDuplicatesByRule(
+  report: AuditReport,
+): ReturnType<typeof countDuplicatesByRule> {
+  try {
+    return countDuplicatesByRule(report)
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("countDuplicatesByRule threw", e)
+    return []
+  }
+}
+
 function FindingGroup({
   group,
   report,
@@ -389,9 +507,13 @@ const mount = () => {
   if (!root) return
   const reactRoot = (window as unknown as { PlasmoCSUIMount?: { mount: (el: Element, c: ReactElement) => void } }).PlasmoCSUIMount
   if (reactRoot?.mount) {
-    reactRoot.mount(root, <IndexPopup />)
+    reactRoot.mount(root, <ErrorBoundary><IndexPopup /></ErrorBoundary>)
   } else {
-    createRoot(root).render(<IndexPopup />)
+    createRoot(root).render(
+      <ErrorBoundary>
+        <IndexPopup />
+      </ErrorBoundary>,
+    )
   }
 }
 

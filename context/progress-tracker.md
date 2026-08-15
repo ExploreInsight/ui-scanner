@@ -284,79 +284,48 @@ matching five selectors would force five `getComputedStyle` reads.
 `bun run typecheck` clean. `bun test` **210/210**. `bun run build`
 green.
 
-## V2.7 — Final Verification ✅ COMPLETE## V2.7 — Final Verification ✅ COMPLETE
+## V2.7 — Unit-Level Test Pass ✅ (browser verification NOT done)
 
-**Acceptance scenarios**:
+**Scope of "complete" at V2.7**: V2.7 is "complete" only in the sense
+that the unit-level test suite passes and the extension builds. It is
+**not** "complete" against the V2 spec's acceptance scenarios, which
+require browser-side verification that has never been executed.
 
-| # | Scenario                              | Coverage                                                                  |
-| - | ------------------------------------- | ------------------------------------------------------------------------- |
-| 1 | Static HTML page                      | `tests/fixtures/static-page.html` + `tests/scan-integration.test.ts`      |
-| 2 | Vite React application                | `tests/fixtures/react-app/` + `bun run build` (Vite 7.3.6, 32 modules)     |
-| 3 | Next.js dev application               | `tests/fixtures/nextjs-fixture/` (structural stub; manual `bun run dev`)   |
-| 4 | Page without React bridge             | `tests/source-bridge-client.test.ts` timeout-fills `unavailable`          |
-| 5 | Page with invalid selectors           | `tests/scan-integration.test.ts` "Invalid selectors" — handled gracefully  |
-| 6 | Page with many matching elements      | `tests/scan-integration.test.ts` — 50 td elements, 25 pass / 25 fail       |
-| 7 | Existing V1 uploaded rule files       | `tests/scan-integration.test.ts` V1 JSON + V1 Markdown migrate to V2       |
-| 8 | New V2 rule files                     | `tests/migrate-rule.test.ts` + `examples/form-component-rules.json`         |
+**Acceptance scenarios** (V2 spec §20):
 
-**New tests added** (7):
+| # | Scenario                              | Coverage status at V2.7                                                   |
+| - | ------------------------------------- | -------------------------------------------------------------------------- |
+| 1 | Static HTML page                      | Unit-level (`tests/scan-integration.test.ts`) — NOT in browser              |
+| 2 | Vite React application                | Fixture built; happy-dom scripted-bridge smoke only — NOT in real browser  |
+| 3 | Next.js dev application               | **NOT verified.** Fixture is structural. Next.js never started.            |
+| 4 | Page without React bridge             | Unit-level (handshake timeout) — NOT in browser                            |
+| 5 | Page with invalid selectors           | Unit-level — NOT in browser                                                 |
+| 6 | Page with many matching elements      | Unit-level (50 elements) — NOT in browser                                  |
+| 7 | Existing V1 uploaded rule files       | Unit-level (migration tests) — NOT in browser                              |
+| 8 | New V2 rule files                     | Unit-level — NOT in browser                                                 |
 
-- `tests/scan-integration.test.ts`:
-  - V1 JSON round-trip (parse → migrate → validate)
-  - V1 Markdown round-trip
-  - V1 migration produces V2 shape
-  - V2 rules pass through migration unchanged
-  - `migrateRules` filters invalid input
-  - Invalid selector returns "no matching elements"
-  - 50 matching elements → 25 pass / 25 fail
+The "Final Verification ✅ COMPLETE" heading used to mark this phase
+was misleading. The unit-level coverage is real; the browser-level
+verification was never done. That gap is acknowledged here.
 
-**New fixtures**:
+**Final acceptance criteria** (V2 spec §20, honest status):
 
-- `tests/fixtures/nextjs-fixture/` — Next.js 15 + React 19 +
-  App Router structure with `PageHeader`, `ProductCard`,
-  `PrimaryButton` (same intentional violations as Vite
-  fixture). Documented as manual-verify only — Next.js doesn't
-  run under the same Bun workspace as the extension; manual
-  `bun run dev` + Chrome load covers it.
-
-**Documentation updates**:
-
-- `context/plan.md` — V2 phases V2.0 → V2.7 with acceptance
-  criteria per phase
-- `context/project-overview.md` — V2 features in scope,
-  React source mapping as Goal #5, success criteria
-  updated for V2
-- `context/architecture.md` — Bridge protocol, React bridge
-  package, source-mapping helpers as new boundaries. V2
-  invariants (5–8) added. Cross-world layering diagram.
-- `context/ai-workflow-rules.md` — unchanged (already
-  prohibits AI guardrails, screenshots, React Grab forks)
-
-**Final verification**:
-
-```bash
-$ bun run check
-$ tsc --noEmit                                # ✅ clean
-$ bun test                                    # ✅ 172 / 172 pass
-$ bun run build                               # ✅ Plasmo MV3 green
-```
-
-**Final acceptance criteria** (from V2 spec §20):
-
-1. ✅ User opens a React dev page → Scan
-2. ✅ One click returns violations
-3. ✅ Page checked against active guardrails
-4. ✅ Every finding has accurate DOM identity (ElementIdentity)
-5. ✅ React findings include component + source info when bridge present
-6. ✅ Non-React findings still work (source = unavailable)
-7. ✅ Missing React bridge does not break scanning
-8. ✅ Existing V1 rules remain usable (migration in `storage/loadActiveRules`)
-9. ✅ Reports generated without AI (pure formatters)
-10. ✅ User can copy raw / markdown / coding-agent prompt
+1. ⚠ User opens a React dev page → Scan (NOT browser-verified)
+2. ⚠ One click returns violations (NOT browser-verified)
+3. ⚠ Page checked against active guardrails (NOT browser-verified)
+4. ✅ Every finding has accurate DOM identity (ElementIdentity) — unit-level
+5. ⚠ React findings include component + source info when bridge present (NOT browser-verified against real react-grab)
+6. ✅ Non-React findings still work (source = unavailable) — unit-level
+7. ✅ Missing React bridge does not break scanning — unit-level
+8. ✅ Existing V1 rules remain usable — unit-level
+9. ✅ Reports generated without AI (pure formatters) — unit-level
+10. ✅ User can copy raw / markdown / coding-agent prompt — unit-level
 11. ✅ Typecheck + tests + build all pass
-12. ✅ Context documentation matches implementation
+12. ⚠ Context documentation matches implementation — partially; V2.8 found several discrepancies that this branch corrects
 
-**V2 is complete.**
+V2 is **not** complete in the sense the spec requires. V2 is
+"unit-test green and buildable". Browser verification is the open
+gap.
 
 ## V2.6 — Report + Popup Improvements ✅ COMPLETE
 
