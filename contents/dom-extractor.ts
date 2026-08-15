@@ -20,11 +20,11 @@ export interface ExtractionResult {
   invalidSelectors: Set<string>
   emptySelectors: Set<string>
   /**
-   * Number of unique DOM elements that hit the style cache. Surfaced
-   * so tests can assert that the same element read its computed
-   * style once per scan, not once per matching selector.
+   * Number of times the extractor invoked `window.getComputedStyle()`
+   * (i.e. went past the cache miss path). Each element gets exactly
+   * one read per scan regardless of how many selectors match it.
    */
-  uniqueStyleReads: number
+  styleReads: number
 }
 
 /**
@@ -35,18 +35,25 @@ export interface ExtractionResult {
  */
 class StyleCache {
   private readonly map = new WeakMap<Element, CSSStyleDeclaration>()
+  private readonly seen = new Set<Element>()
+  private reads = 0
 
   read(el: Element): CSSStyleDeclaration {
-    const cached = this.map.get(el)
-    if (cached) return cached
+    if (this.seen.has(el)) {
+      const cached = this.map.get(el)
+      if (cached) return cached
+      // Defensive: should never happen, but if the cache was
+      // somehow invalidated, re-read once.
+    }
+    this.seen.add(el)
     const computed = window.getComputedStyle(el)
     this.map.set(el, computed)
+    this.reads += 1
     return computed
   }
 
-  size(): number {
-    // WeakMap has no .size; we count reads externally.
-    return -1
+  readsCount(): number {
+    return this.reads
   }
 }
 
@@ -57,13 +64,11 @@ export function extractStyles(
 ): ExtractionResult {
   const extracted: ExtractedStyles[] = []
   const scanned = new Set<Element>()
-  const styleSeen = new Set<Element>()
   const scannedElements: Element[] = []
   const errors: ExtractionError[] = []
   const invalidSelectors = new Set<string>()
   const emptySelectors = new Set<string>()
   const styleCache = new StyleCache()
-  let uniqueStyleReads = 0
 
   for (const selector of selectors) {
     let elements: NodeListOf<Element>
@@ -96,10 +101,6 @@ export function extractStyles(
       }
 
       const computed = styleCache.read(el)
-      if (!styleSeen.has(el)) {
-        styleSeen.add(el)
-        uniqueStyleReads += 1
-      }
 
       const styles: Record<string, string> = {}
 
@@ -125,6 +126,6 @@ export function extractStyles(
     errors,
     invalidSelectors,
     emptySelectors,
-    uniqueStyleReads,
+    styleReads: styleCache.readsCount(),
   }
 }

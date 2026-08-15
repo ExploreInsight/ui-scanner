@@ -375,18 +375,20 @@ describe("runScan error propagation", () => {
 })
 
 describe("per-scan getComputedStyle cache", () => {
-  test("same element matched by multiple selectors reads getComputedStyle once", async () => {
+  test("same element matched by multiple selectors reads getComputedStyle exactly once", async () => {
     happyDocument.body.innerHTML = `
       <div class="card"><h1 class="title">t1</h1></div>
       <div class="card"><h1 class="title">t2</h1></div>
     `
-    const context = new ScanIdentityRegistry()
-
-    // The extractor reads `window.getComputedStyle`, which resolves
-    // through the globalThis.window instance. Patch that instance's
-    // method so we can count real reads.
+    // Two h1 nodes total. Three selectors that all hit at least one
+    // h1 — without the cache, getComputedStyle would be called at
+    // least 6 times (h1 × 3 selectors). With the cache: exactly 2.
     let reads = 0
-    const win = (globalThis as unknown as { window: { getComputedStyle: (el: Element) => CSSStyleDeclaration } }).window
+    const win = (
+      globalThis as unknown as {
+        window: { getComputedStyle: (el: Element) => CSSStyleDeclaration }
+      }
+    ).window
     const originalGCS = win.getComputedStyle.bind(win)
     win.getComputedStyle = (el: Element) => {
       reads += 1
@@ -394,30 +396,73 @@ describe("per-scan getComputedStyle cache", () => {
     }
 
     try {
+      const context = new ScanIdentityRegistry()
       const result = await runScan(
         {
           selectors: [],
           properties: [],
           rules: [
             makeRule({ id: "h1-font", selector: "h1", expected: "16px" }),
+            makeRule({ id: "h1-family", selector: "h1.title", expected: "x" }),
+            makeRule({ id: "card-h1", selector: ".card h1", expected: "x" }),
           ],
         },
         { context },
       )
-      // Two unique h1 nodes in the DOM. With the cache, two reads.
-      // Without it, every rule+selector combo would force more reads.
+      expect(result.report.findings.length).toBeGreaterThan(0)
+      // Two unique h1 nodes, each read exactly once.
       expect(reads).toBe(2)
+    } finally {
+      win.getComputedStyle = originalGCS
+    }
+  })
+
+  test("unique reads scale with unique elements, not selector×element cardinality", async () => {
+    happyDocument.body.innerHTML = Array.from(
+      { length: 4 },
+      (_, i) => `<span class="row" id="r${i}">x${i}</span>`,
+    ).join("")
+
+    let reads = 0
+    const win = (
+      globalThis as unknown as {
+        window: { getComputedStyle: (el: Element) => CSSStyleDeclaration }
+      }
+    ).window
+    const originalGCS = win.getComputedStyle.bind(win)
+    win.getComputedStyle = (el: Element) => {
+      reads += 1
+      return originalGCS(el)
+    }
+
+    try {
+      const context = new ScanIdentityRegistry()
+      const result = await runScan(
+        {
+          selectors: [],
+          properties: [],
+          rules: [
+            // 4 elements × 5 selectors = 20 selector-element matches.
+            makeRule({ id: "a", selector: ".row", expected: "x" }),
+            makeRule({ id: "b", selector: "span.row", expected: "x" }),
+            makeRule({ id: "c", selector: "[class*='row']", expected: "x" }),
+            makeRule({ id: "d", selector: "body > .row", expected: "x" }),
+            makeRule({ id: "e", selector: "span", expected: "x" }),
+          ],
+        },
+        { context },
+      )
+      // Without the cache this would be 20+ reads. With the cache: 4.
+      expect(reads).toBe(4)
       expect(result.report.findings.length).toBeGreaterThan(0)
     } finally {
       win.getComputedStyle = originalGCS
     }
   })
 
-  test("style cache does not leak across scans (per-scan WeakMap)", async () => {
+  test("per-scan cache: a fresh scan re-reads even on the same element", async () => {
     happyDocument.body.innerHTML = '<h1 style="font-size:12px">x</h1>'
     const context = new ScanIdentityRegistry()
-
-    // First scan reads once for the one h1.
     const first = await runScan(
       {
         selectors: [],
@@ -430,9 +475,9 @@ describe("per-scan getComputedStyle cache", () => {
     )
     expect(first.report.findings).toHaveLength(1)
 
-    // Replace the h1 with a new node. The new scan must re-read its
-    // computed style because the previous scan's WeakMap entry is
-    // tied to the original node (now gone).
+    // Replace the h1 with a brand new node. The new scan must
+    // re-read its computed style because the WeakMap entry from the
+    // first scan was tied to the original (now-detached) node.
     happyDocument.body.innerHTML = '<h1 style="font-size:12px">y</h1>'
     const context2 = new ScanIdentityRegistry()
     const second = await runScan(
