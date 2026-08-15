@@ -58,7 +58,11 @@ function makeRule(partial: Partial<WireRule>): WireRule {
 }
 
 describe("runScan error propagation", () => {
-  test("invalid selector becomes INVALID_SELECTOR code, not silent zero", async () => {
+  test("valid selector with zero matches → normal no-match finding", async () => {
+    // .missing is a syntactically valid selector that simply matches
+    // no element. This is NOT an INVALID_SELECTOR; it is a normal
+    // "no matching elements" finding. Distinguishing the two cases
+    // is part of the V2 architecture.
     happyDocument.body.innerHTML = "<div></div>"
     const context = new ScanIdentityRegistry()
     const result = await runScan(
@@ -75,8 +79,46 @@ describe("runScan error propagation", () => {
       { context },
     )
     expect(result.error).toBeUndefined()
-    // .missing has no elements → 1 failed finding, NOT zero silently.
+    expect(result.report.errors).toHaveLength(0)
     expect(result.report.findings).toHaveLength(1)
+    expect(result.report.summary.failed).toBe(1)
+    expect(result.report.findings[0]?.description).toContain(
+      "no matching elements",
+    )
+  })
+
+  test("syntactically invalid selector → INVALID_SELECTOR error AND no design finding", async () => {
+    // ">>" is a syntactically invalid CSS selector. The pipeline must
+    // stamp INVALID_SELECTOR on report.errors AND must NOT also emit
+    // a "no matching elements" finding for that rule. Inflating
+    // failed-counts with config errors was a V2.8 bug.
+    happyDocument.body.innerHTML = "<div></div>"
+    const context = new ScanIdentityRegistry()
+    const result = await runScan(
+      {
+        selectors: [],
+        properties: [],
+        rules: [
+          makeRule({
+            id: "broken-selector",
+            selector: ">>invalid<<",
+          }),
+          makeRule({
+            id: "valid-no-match",
+            selector: ".missing",
+          }),
+        ],
+      },
+      { context },
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.report.errors).toHaveLength(1)
+    expect(result.report.errors[0]?.code).toBe("INVALID_SELECTOR")
+    expect(result.report.errors[0]?.detail).toContain(">>invalid<<")
+    // The invalid selector rule is NOT evaluated — its finding is
+    // not in the report. The valid no-match rule IS evaluated.
+    expect(result.report.findings).toHaveLength(1)
+    expect(result.report.findings[0]?.ruleId).toBe("valid-no-match")
     expect(result.report.summary.failed).toBe(1)
   })
 
@@ -238,6 +280,172 @@ describe("runScan error propagation", () => {
         result.report.summary.sourceUnavailable,
     ).toBe(2)
     void stubClient
+  })
+
+  test("partial resolved mappings survive a later timeout (REGRESSION)", async () => {
+    // The V2.8 implementation used to overwrite every failed finding's
+    // source with fallback unavailable when bridgeStatus !== "ok". That
+    // destroyed partial results: a first batch could resolve real React
+    // sources, a second batch could time out, and the resolved mappings
+    // were silently erased while the summary still claimed them as
+    // resolved. This regression locks the new contract: resolved
+    // mappings stay, only unresolved ids become unavailable.
+    happyDocument.body.innerHTML = Array.from(
+      { length: 3 },
+      (_, i) => `<h1 style="font-size: 12px">x${i}</h1>`,
+    ).join("")
+
+    const context = new ScanIdentityRegistry()
+
+    // Build the bridge mock AFTER runScan has captured real scan-ids.
+    // We construct a Sources map keyed by the real ids the extractor
+    // will produce.
+    let fakeSourceMaps: Map<
+      string,
+      import("@ui-scanner/bridge-protocol").SourceContext
+    > = new Map()
+
+    const fakeClient = {
+      requestSources: async (
+        ids: string[],
+      ): Promise<import("../contents/source-bridge-client").SourceBridgeResult> => {
+        const sources = new Map<
+          string,
+          import("@ui-scanner/bridge-protocol").SourceContext
+        >()
+        // Resolve the first two ids, leave the rest unavailable.
+        ids.forEach((id, idx) => {
+          if (idx === 0) {
+            sources.set(id, {
+              status: "resolved",
+              framework: "react",
+              componentName: "Alpha",
+              filePath: "/src/Alpha.tsx",
+              lineNumber: 10,
+            })
+          } else if (idx === 1) {
+            sources.set(id, {
+              status: "resolved",
+              framework: "react",
+              componentName: "Beta",
+              filePath: "/src/Beta.tsx",
+              lineNumber: 20,
+            })
+          } else {
+            sources.set(id, { status: "unavailable" })
+          }
+        })
+        fakeSourceMaps = sources
+        return {
+          sources,
+          timedOut: true,
+          bridgeStatus: "timeout",
+          handshakeOk: true,
+        }
+      },
+    } as unknown as SourceBridgeClient
+
+    const result = await runScan(
+      {
+        selectors: [],
+        properties: [],
+        rules: [
+          makeRule({
+            id: "font-size",
+            selector: "h1",
+            expected: "16px",
+          }),
+        ],
+      },
+      { context, bridgeClient: fakeClient },
+    )
+
+    expect(result.error).toBeUndefined()
+    expect(result.bridgeStatus).toBe("timeout")
+    const failures = result.report.findings.filter((f) => !f.passed)
+    expect(failures.length).toBe(3)
+    const resolved = failures.filter((f) => f.source.status === "resolved")
+    expect(resolved.length).toBe(2)
+    // The two resolved mappings stay even though bridgeStatus is
+    // "timeout". The third falls back to unavailable.
+    expect(result.report.summary.sourceResolved).toBe(2)
+    expect(result.report.summary.sourceUnavailable).toBe(1)
+    void fakeSourceMaps
+  })
+})
+
+describe("per-scan getComputedStyle cache", () => {
+  test("same element matched by multiple selectors reads getComputedStyle once", async () => {
+    happyDocument.body.innerHTML = `
+      <div class="card"><h1 class="title">t1</h1></div>
+      <div class="card"><h1 class="title">t2</h1></div>
+    `
+    const context = new ScanIdentityRegistry()
+
+    // The extractor reads `window.getComputedStyle`, which resolves
+    // through the globalThis.window instance. Patch that instance's
+    // method so we can count real reads.
+    let reads = 0
+    const win = (globalThis as unknown as { window: { getComputedStyle: (el: Element) => CSSStyleDeclaration } }).window
+    const originalGCS = win.getComputedStyle.bind(win)
+    win.getComputedStyle = (el: Element) => {
+      reads += 1
+      return originalGCS(el)
+    }
+
+    try {
+      const result = await runScan(
+        {
+          selectors: [],
+          properties: [],
+          rules: [
+            makeRule({ id: "h1-font", selector: "h1", expected: "16px" }),
+          ],
+        },
+        { context },
+      )
+      // Two unique h1 nodes in the DOM. With the cache, two reads.
+      // Without it, every rule+selector combo would force more reads.
+      expect(reads).toBe(2)
+      expect(result.report.findings.length).toBeGreaterThan(0)
+    } finally {
+      win.getComputedStyle = originalGCS
+    }
+  })
+
+  test("style cache does not leak across scans (per-scan WeakMap)", async () => {
+    happyDocument.body.innerHTML = '<h1 style="font-size:12px">x</h1>'
+    const context = new ScanIdentityRegistry()
+
+    // First scan reads once for the one h1.
+    const first = await runScan(
+      {
+        selectors: [],
+        properties: [],
+        rules: [
+          makeRule({ id: "h1", selector: "h1", expected: "16px" }),
+        ],
+      },
+      { context },
+    )
+    expect(first.report.findings).toHaveLength(1)
+
+    // Replace the h1 with a new node. The new scan must re-read its
+    // computed style because the previous scan's WeakMap entry is
+    // tied to the original node (now gone).
+    happyDocument.body.innerHTML = '<h1 style="font-size:12px">y</h1>'
+    const context2 = new ScanIdentityRegistry()
+    const second = await runScan(
+      {
+        selectors: [],
+        properties: [],
+        rules: [
+          makeRule({ id: "h1", selector: "h1", expected: "16px" }),
+        ],
+      },
+      { context: context2 },
+    )
+    expect(second.report.findings).toHaveLength(1)
   })
 })
 
