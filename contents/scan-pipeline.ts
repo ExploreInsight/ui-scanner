@@ -17,10 +17,7 @@ import {
   applySourcesToFindings,
   collectFailedScanIds,
 } from "../source-mapping"
-import {
-  fallbackSourceContext,
-  type SourceContext,
-} from "@ui-scanner/bridge-protocol"
+import { type SourceContext } from "@ui-scanner/bridge-protocol"
 import { wireToRule, type ExtractedStyles, type WireRule } from "./types"
 
 export interface RunScanInput {
@@ -74,15 +71,19 @@ async function executePipeline(
   const selectors = [...new Set(rules.map((r) => r.selector))]
   const properties = [...new Set(rules.map((r) => r.property))]
 
-  const { extracted, errors: extractionErrors } = extractStyles(
-    selectors,
-    properties,
-    context,
-  )
+  const { extracted, errors: extractionErrors, invalidSelectors } =
+    extractStyles(selectors, properties, context)
 
   // Per-spec: invalid selectors do not abort the scan. They produce
-  // named errors on the report and no findings for that selector.
-  const report = evaluateRules(rules, extracted, {
+  // named errors on the report. Rules whose selector is invalid are
+  // FILTERED OUT before evaluation — they are not interpreted as
+  // "no matching elements" design violations. Empty-match selectors
+  // (valid CSS that simply matched nothing) DO produce the normal
+  // no-match finding, distinguishing the two cases.
+  const evaluableRules = rules.filter(
+    (r) => !invalidSelectors.has(r.selector),
+  )
+  const report = evaluateRules(evaluableRules, extracted, {
     url: window.location.href,
     viewport: currentViewport(),
     ruleSource: input.ruleSource ?? "default",
@@ -110,7 +111,8 @@ async function executePipeline(
     if (res.bridgeStatus === "timeout") {
       bridgeError = {
         code: "BRIDGE_TIMEOUT",
-        message: "source bridge did not respond within the per-batch window",
+        message:
+          "source bridge did not complete within the global deadline; partial mappings were preserved",
       }
     } else if (res.bridgeStatus === "unavailable") {
       bridgeError = {
@@ -126,18 +128,20 @@ async function executePipeline(
     }
   }
   if (bridgeError) report.errors.push(bridgeError)
+
+  // Apply sources to every failed finding. CRITICAL: do NOT overwrite
+  // a finding's source if it's already a real (resolved/partial/error)
+  // mapping — fallback only fills the unresolved slots. Recompute the
+  // summary from the final source states so summary counts match what
+  // the user actually sees on each card.
   const applyResult = applySourcesToFindings(report.findings, sources, {
     failedOnly: true,
+    preserveExisting: true,
   })
   report.summary.sourceResolved = applyResult.resolved
   report.summary.sourcePartial = applyResult.partial
   report.summary.sourceUnavailable = applyResult.unavailable
   report.summary.sourceError = applyResult.error
-  if (bridgeStatus !== "ok") {
-    for (const finding of report.findings) {
-      if (!finding.passed) finding.source = fallbackSourceContext()
-    }
-  }
 
   return { report, bridgeStatus }
 }

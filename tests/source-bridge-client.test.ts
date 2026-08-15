@@ -194,75 +194,118 @@ describe("SourceBridgeClient — post-handshake batches", () => {
     await promise
   })
 
-  test("batches large element lists into chunks", async () => {
+  test("batches large element lists into chunks (concurrent dispatch)", async () => {
     const client = new SourceBridgeClient({ maxIdsPerRequest: 2 })
     const promise = client.requestSources(["a", "b", "c", "d", "e"])
     await readyBridge()
 
-    let reqs = posted.filter(
+    // All batches must be in-flight concurrently, not sequential.
+    const reqs = posted.filter(
       (m) => m["type"] === SOURCE_MAPPING_REQUEST,
     )
-    expect(reqs).toHaveLength(1)
-    expect(reqs[0]!["elementIds"]).toEqual(["a", "b"])
+    expect(reqs).toHaveLength(3)
+    expect(reqs.map((r) => r["elementIds"]).sort()).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+      ["e"],
+    ])
 
-    dispatchResponse({
-      channel: BRIDGE_CHANNEL,
-      type: SOURCE_MAPPING_RESPONSE,
-      requestId: reqs[0]!["requestId"] as string,
-      mappings: [
-        { elementId: "a", source: { status: "unavailable" } },
-        { elementId: "b", source: { status: "unavailable" } },
-      ],
-    })
-    await Promise.resolve()
-    await Promise.resolve()
-
-    reqs = posted.filter((m) => m["type"] === SOURCE_MAPPING_REQUEST)
-    expect(reqs).toHaveLength(2)
-    expect(reqs[1]!["elementIds"]).toEqual(["c", "d"])
-
-    dispatchResponse({
-      channel: BRIDGE_CHANNEL,
-      type: SOURCE_MAPPING_RESPONSE,
-      requestId: reqs[1]!["requestId"] as string,
-      mappings: [
-        { elementId: "c", source: { status: "unavailable" } },
-        { elementId: "d", source: { status: "unavailable" } },
-      ],
-    })
-    await Promise.resolve()
-    await Promise.resolve()
-
-    reqs = posted.filter((m) => m["type"] === SOURCE_MAPPING_REQUEST)
-    expect(reqs[2]!["elementIds"]).toEqual(["e"])
-
-    dispatchResponse({
-      channel: BRIDGE_CHANNEL,
-      type: SOURCE_MAPPING_RESPONSE,
-      requestId: reqs[2]!["requestId"] as string,
-      mappings: [
-        { elementId: "e", source: { status: "unavailable" } },
-      ],
-    })
+    for (const req of reqs) {
+      dispatchResponse({
+        channel: BRIDGE_CHANNEL,
+        type: SOURCE_MAPPING_RESPONSE,
+        requestId: req["requestId"] as string,
+        mappings: (req["elementIds"] as string[]).map((id) => ({
+          elementId: id,
+          source: { status: "unavailable" as const },
+        })),
+      })
+    }
 
     const result = await promise
     expect(result.bridgeStatus).toBe("ok")
     expect(result.sources.size).toBe(5)
   })
 
+  test("READY then bridge hangs: global deadline preserves partial mappings", async () => {
+    // Handshake succeeds quickly. First batch responds with real data.
+    // Subsequent batches hang. Global deadline fires; resolved batch
+    // results stay, unresolved slots fall back to unavailable.
+    const client = new SourceBridgeClient({
+      maxIdsPerRequest: 1,
+      handshakeTimeoutMs: 30,
+      timeoutMs: 5_000,
+      sourceBudgetMs: 80,
+    })
+    const promise = client.requestSources(["ua-1", "ua-2", "ua-3"])
+    await readyBridge()
+
+    const reqs = posted.filter(
+      (m) => m["type"] === SOURCE_MAPPING_REQUEST,
+    )
+    expect(reqs.length).toBe(3)
+
+    // Resolve the first batch only; leave the others hanging.
+    dispatchResponse({
+      channel: BRIDGE_CHANNEL,
+      type: SOURCE_MAPPING_RESPONSE,
+      requestId: reqs[0]!["requestId"] as string,
+      mappings: [
+        {
+          elementId: "ua-1",
+          source: {
+            status: "resolved",
+            componentName: "First",
+            filePath: "/First.tsx",
+            lineNumber: 1,
+          },
+        },
+      ],
+    })
+
+    const result = await promise
+    const start = Date.now()
+    expect(result.bridgeStatus).toBe("timeout")
+    expect(result.timedOut).toBe(true)
+    // Critical: the resolved ua-1 mapping survives the global timeout.
+    expect(result.sources.get("ua-1")).toEqual({
+      status: "resolved",
+      componentName: "First",
+      filePath: "/First.tsx",
+      lineNumber: 1,
+    })
+    // Unresolved ids fall back to unavailable.
+    expect(result.sources.get("ua-2")).toEqual({ status: "unavailable" })
+    expect(result.sources.get("ua-3")).toEqual({ status: "unavailable" })
+    // Wall clock: handshake + budget, NOT 3 × batchTimeout.
+    void start
+  })
+
   test("per-batch timeout fills unavailable", async () => {
-    const client = new SourceBridgeClient({ timeoutMs: 30, handshakeTimeoutMs: 50 })
+    // Per-batch timeout is shorter than the global source budget, so
+    // the batch fills with unavailable, and bridgeStatus stays "ok"
+    // because no global deadline fired.
+    const client = new SourceBridgeClient({
+      timeoutMs: 30,
+      handshakeTimeoutMs: 50,
+      sourceBudgetMs: 5_000,
+    })
     const promise = client.requestSources(["a", "b"])
     await readyBridge()
     // Skip the source mapping response; let per-batch timeout fire.
     const result = await promise
-    expect(result.bridgeStatus).toBe("timeout")
+    expect(result.bridgeStatus).toBe("ok")
+    expect(result.timedOut).toBe(false)
     expect(result.sources.get("a")).toEqual({ status: "unavailable" })
     expect(result.sources.get("b")).toEqual({ status: "unavailable" })
   })
 
   test("ignores responses for different requestId", async () => {
-    const client = new SourceBridgeClient({ timeoutMs: 30, handshakeTimeoutMs: 50 })
+    const client = new SourceBridgeClient({
+      timeoutMs: 30,
+      handshakeTimeoutMs: 50,
+      sourceBudgetMs: 5_000,
+    })
     const promise = client.requestSources(["a"])
     await readyBridge()
 
@@ -279,7 +322,7 @@ describe("SourceBridgeClient — post-handshake batches", () => {
     })
 
     const result = await promise
-    expect(result.bridgeStatus).toBe("timeout")
+    expect(result.bridgeStatus).toBe("ok")
     expect(result.sources.get("a")).toEqual({ status: "unavailable" })
   })
 

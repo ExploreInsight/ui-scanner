@@ -15,10 +15,23 @@ export interface ApplySourcesResult {
   bridgeError: ScanErrorCode | null
 }
 
+export interface ApplyOptions {
+  /** Only stamp sources on findings where !finding.passed. */
+  failedOnly?: boolean
+  /**
+   * If a finding already has a real mapping (resolved/partial/error),
+   * keep it. Only fill the slot when it is missing or still fallback.
+   * This is required for partial-result preservation: a later batch
+   * timeout must not destroy earlier batches' resolved mappings.
+   */
+  preserveExisting?: boolean
+  bridgeError?: ScanErrorCode | null
+}
+
 export function applySourcesToFindings(
   findings: AuditFinding[],
   sources: Map<string, SourceContext>,
-  options: { failedOnly?: boolean; bridgeError?: ScanErrorCode | null } = {},
+  options: ApplyOptions = {},
 ): ApplySourcesResult {
   const result: ApplySourcesResult = {
     resolved: 0,
@@ -30,11 +43,16 @@ export function applySourcesToFindings(
 
   for (const finding of findings) {
     if (options.failedOnly && finding.passed) {
-      // Passed findings keep their default fallback source. They
-      // were not part of the bridge request — do not attach.
       finding.source = fallbackSourceContext()
       continue
     }
+
+    if (options.preserveExisting && hasRealSource(finding.source)) {
+      // Keep the existing mapping; do not overwrite.
+      bumpSourceStatus(result, finding.source.status)
+      continue
+    }
+
     const id = finding.element?.scanId
     if (!id) {
       finding.source = fallbackSourceContext()
@@ -46,6 +64,14 @@ export function applySourcesToFindings(
     bumpSourceStatus(result, source.status)
   }
   return result
+}
+
+function hasRealSource(source: SourceContext): boolean {
+  return (
+    source.status === "resolved" ||
+    source.status === "partial" ||
+    source.status === "error"
+  )
 }
 
 function bumpSourceStatus(

@@ -19,10 +19,17 @@ import {
 } from "@ui-scanner/bridge-protocol"
 
 export interface SourceBridgeClientOptions {
-  /** Per-batch timeout. Bounded global timeout is handled by handshake. */
+  /** Per-batch timeout. */
   timeoutMs?: number
   /** Handshake timeout — fast fail if the page didn't announce BRIDGE_READY. */
   handshakeTimeoutMs?: number
+  /**
+   * Total time budget for the entire bridge round-trip after handshake.
+   * Enforced globally: once it elapses, any pending batches resolve with
+   * `unavailable` for their remaining ids. Already-resolved mappings
+   * from earlier batches stay.
+   */
+  sourceBudgetMs?: number
   maxIdsPerRequest?: number
 }
 
@@ -47,10 +54,23 @@ interface UnresolvedBridge {
 
 type HandshakeResult = ResolvedBridge | UnresolvedBridge
 
+/**
+ * One-shot bridge interaction. Handshakes first, then dispatches all
+ * source-mapping batches concurrently under a single global deadline.
+ *
+ * - Missing bridge (handshake times out) → `bridgeStatus="unavailable"`
+ *   inside `handshakeTimeoutMs`. Fast.
+ * - Ready bridge, all batches complete → `bridgeStatus="ok"`.
+ * - Ready bridge, deadline fires before all batches complete →
+ *   `bridgeStatus="timeout"`. Already-resolved mappings from finished
+ *   batches are PRESERVED; only unresolved ids fall back to
+ *   `fallbackSourceContext()`.
+ */
 export class SourceBridgeClient {
   private nextRequestId = 0
   private readonly perBatchTimeoutMs: number
   private readonly handshakeTimeoutMs: number
+  private readonly sourceBudgetMs: number
   private readonly maxIdsPerRequest: number
 
   constructor(options: SourceBridgeClientOptions = {}) {
@@ -58,15 +78,15 @@ export class SourceBridgeClient {
       options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     this.handshakeTimeoutMs =
       options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS
+    this.sourceBudgetMs =
+      options.sourceBudgetMs ?? Math.max(
+        this.perBatchTimeoutMs * 5,
+        this.perBatchTimeoutMs,
+      )
     this.maxIdsPerRequest =
       options.maxIdsPerRequest ?? MAX_ELEMENT_IDS_PER_REQUEST
   }
 
-  /**
-   * One-shot bridge interaction. Handshakes first, then batches source
-   * requests. A missing or late bridge returns bridgeStatus="unavailable"
-   * within `handshakeTimeoutMs`, never `perBatchTimeoutMs * batchCount`.
-   */
   async requestSources(elementIds: string[]): Promise<SourceBridgeResult> {
     if (elementIds.length === 0) {
       return {
@@ -93,21 +113,58 @@ export class SourceBridgeClient {
       batches.push(uniqueIds.slice(i, i + this.maxIdsPerRequest))
     }
 
-    const sources = new Map<string, SourceContext>()
-    let timedOut = false
+    // Run every batch concurrently under one shared deadline.
+    const settled = new Set<string>()
+    const mergedSources = new Map<string, SourceContext>()
+    let deadlineHit = false
 
-    for (const batch of batches) {
-      const batchResult = await this.requestBatch(batch)
-      for (const [id, source] of batchResult.sources) {
-        sources.set(id, source)
+    const deadlinePromise = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        deadlineHit = true
+        resolve()
+      }, this.sourceBudgetMs),
+    )
+
+    const batchPromises = batches.map((batch) =>
+      this.requestBatch(batch).then((result) => {
+        if (deadlineHit) {
+          // Late response after deadline — discard to preserve the
+          // global-timeout semantic. Earlier batches' resolved
+          // mappings stay untouched in mergedSources.
+          return
+        }
+        for (const [id, source] of result.sources) {
+          mergedSources.set(id, source)
+          settled.add(id)
+        }
+      }),
+    )
+
+    await Promise.race([
+      Promise.all(batchPromises).catch(() => undefined),
+      deadlinePromise,
+    ])
+
+    // Anything not yet resolved at this point gets fallback. If the
+    // deadline fired, the global status becomes "timeout". If every
+    // batch settled first, status is "ok".
+    const bridgeStatus: BridgeStatus = deadlineHit
+      ? "timeout"
+      : "ok"
+
+    const sources: Map<string, SourceContext> =
+      deadlineHit ? mergedSources : mergedSources
+
+    for (const id of uniqueIds) {
+      if (!sources.has(id)) {
+        sources.set(id, fallbackSourceContext())
       }
-      if (batchResult.timedOut) timedOut = true
     }
 
     return {
       sources,
-      timedOut,
-      bridgeStatus: timedOut ? "timeout" : "ok",
+      timedOut: deadlineHit,
+      bridgeStatus,
       handshakeOk: true,
     }
   }
