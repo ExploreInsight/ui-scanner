@@ -110,6 +110,7 @@ function IndexPopup() {
       const response = await chrome.tabs.sendMessage(tabId, {
         type: "SCAN_PAGE",
         rules: active.rules.map(ruleToWire),
+        ruleSource: active.source,
       })
 
       if (!response || !response.report) {

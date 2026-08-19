@@ -25,7 +25,7 @@ chrome.runtime.onMessage.addListener(
     if (message.type !== "SCAN_PAGE") return
 
     void (async () => {
-      const ruleSource: RuleSourceKind = "default"
+      const ruleSource: RuleSourceKind = message.ruleSource ?? "default"
       try {
         const result = await runScan({
           selectors: [],
