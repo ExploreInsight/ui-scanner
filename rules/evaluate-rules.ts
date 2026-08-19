@@ -153,14 +153,24 @@ function evaluateOne(
   rule: DesignRule,
   element: import("./types").ElementStyles,
 ): AuditFinding {
-  const actualValue = readProperty(element, rule.property)
+  // rawValue is what the browser returned from getComputedStyle.
+  // normalizedValue is what the comparator sees (post-style-normalization).
+  // Reporting carries rawValue so the user/agent sees the original
+  // computed string; the comparator sees the normalized form.
+  const rawValue = element.styles[rule.property] ?? null
+  const normalizedValue = readProperty(element, rule.property)
   const comparator = getComparator(rule.operator)
 
   const base = {
+    findingId: makeFindingId(
+      rule.id,
+      element.identity?.scanId ?? null,
+      rule.selector,
+    ),
     ruleId: rule.id,
     property: rule.property,
     expected: rule.expected,
-    actual: element.styles[rule.property] ?? null,
+    actual: rawValue,
     severity: rule.severity,
     category: rule.category,
     description: rule.description,
@@ -169,27 +179,9 @@ function evaluateOne(
   }
 
   if (!comparator) {
-    return {
-      findingId: makeFindingId(
-        rule.id,
-        element.identity?.scanId ?? null,
-        rule.selector,
-      ),
-      ...base,
-      passed: false,
-      actual: actualValue,
-    }
+    return { ...base, passed: false }
   }
 
-  const comparison = comparator(actualValue, rule.expected, rule.tolerance)
-  return {
-    findingId: makeFindingId(
-      rule.id,
-      element.identity?.scanId ?? null,
-      rule.selector,
-    ),
-    ...base,
-    passed: comparison.passed,
-    actual: actualValue,
-  }
+  const comparison = comparator(normalizedValue, rule.expected, rule.tolerance)
+  return { ...base, passed: comparison.passed }
 }
