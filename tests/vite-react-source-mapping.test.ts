@@ -7,8 +7,8 @@ import {
   test,
 } from "bun:test"
 import { Window } from "happy-dom"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { createElement } from "react"
+import { renderToString } from "react-dom/server"
 
 // ** import lib
 import { runScan } from "../contents/scan-pipeline"
@@ -21,17 +21,22 @@ import {
   SOURCE_MAPPING_REQUEST,
   SOURCE_MAPPING_RESPONSE,
 } from "@ui-scanner/bridge-protocol"
+import { join } from "node:path"
 import type { WireRule } from "../contents/types"
 import type { SourceContext } from "@ui-scanner/bridge-protocol"
 
-const FIXTURE = join(
-  import.meta.dir,
-  "fixtures",
-  "react-app",
-  "dist",
-  "index.html",
-)
-const fixtureHtml = readFileSync(FIXTURE, "utf8")
+// Render the Vite fixture's React tree server-side so the test no
+// longer depends on a pre-built `dist/index.html`. The SSR output is
+// what a real browser would receive from the Vite dev server. The
+// fixture has its own tsconfig (excluded from root); bun resolves it
+// at runtime via an absolute path because bun:test's resolver does
+// not follow paths into excluded directories.
+const fixturePath = join(import.meta.dir, "fixtures/react-app/src/App.tsx")
+const fixtureModule = await import(fixturePath)
+const App = fixtureModule.App
+const ssrHtml = renderToString(createElement(App))
+const fixtureHtml =
+  `<!doctype html><html><body><div id="root">${ssrHtml}</div></body></html>`
 
 const STORED = {
   document: (globalThis as unknown as Record<string, unknown>)["document"],
