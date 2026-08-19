@@ -141,6 +141,19 @@ timeout, **150 ms handshake timeout** for bridge capability detection.
 
 `context/progress-tracker.md` tracks the migration in full under the **V2.8 — Architecture Hardening** section.
 
+## V2 closure
+
+V2 is the stable scanner/report baseline as of the closure commits on
+`fix/v2-architecture-hardening`. Source mapping via the page-side
+bridge remains in the V2 code as-is; whether a scan produces real
+`SourceContext` depends on the inspected page integrating
+`@ui-scanner/react-bridge`. Non-integrated pages get
+`{ status: "unavailable" }` per finding and the scan completes.
+
+A new source-instrumentation approach is planned for V3 and will
+replace the current `react-grab` adapter. The V2 bridge stays for the
+V2 line; new project-side instrumentation is not specified here.
+
 ## Release status (honest)
 
 The bridge packages are **internal-only** today. `@ui-scanner/bridge-protocol` and `@ui-scanner/react-bridge` both have `"private": true` and `"main": "./src/index.ts"` — they are consumed only through the Bun workspace symlink in this repo. They are **not installable** by a user's React project via `npm install @ui-scanner/react-bridge`. A release would require:

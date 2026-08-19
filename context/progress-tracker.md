@@ -14,6 +14,50 @@ V2 — React-Aware Guardrail Audit (branch `v2`)
 
 **Spec**: [v2-react-aware-guardrail-audit-spec.md](features/v2-react-aware-guardrail-audit-spec.md)
 
+## V2 Closure ✅
+
+V2 is the stable scanner/report baseline. Six correctness fixes landed
+on top of V2.8 in this branch:
+
+1. Raw / Markdown / Prompt formatters now render RegExp expected
+   values as `"/source/flags"` instead of `{}`.
+2. `ruleSource` flows from `loadActiveRules()` through
+   `chrome.tabs.sendMessage` into the `AuditReport`.
+3. `AuditFinding.actual` preserves the raw computed value; the
+   comparator sees the normalized form.
+4. The Vite fixture test renders `App` server-side and no longer
+   depends on a pre-built `dist/index.html`.
+5. Default rules tightened: `[class~='flex'/'grid']` instead of
+   `[class*='flex'/'grid']`; radius regexes anchored.
+6. `compareExact` rejects CSS shorthand on the numeric tolerance
+   path.
+
+### Source mapping status
+
+Source mapping via `@ui-scanner/react-bridge` remains in the V2 code
+as-is. Whether it actually produces `SourceContext` depends on the
+project integrating the bridge (dev-only `import.meta.env.DEV`). On
+non-integrated pages every failed finding gets
+`{ status: "unavailable" }` and the scan completes normally. The
+bridge packages are still private + workspace-only; publishing them
+is deferred.
+
+### Architecture deferred to V3
+
+A new project-side source instrumentation approach is planned for V3.
+The current `react-grab` adapter is not the long-term direction;
+the source-location architecture will be redesigned separately and
+will not be documented in this tracker beyond the V3-deferred note
+above.
+
+### Verification
+
+| Command           | Result |
+| ----------------- | ------ |
+| `bun run typecheck` | clean |
+| `bun test`        | 261/261 pass (was 240/240 before closure fixes) |
+| `bun run build`   | green (Plasmo MV3 + Tailwind) |
+
 ## Plan
 
 See [plan.md](./plan.md) for the sequential step breakdown.
