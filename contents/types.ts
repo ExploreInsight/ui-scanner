@@ -3,6 +3,7 @@ import type {
   DesignRule,
   RuleCategory,
   RuleOperator,
+  RuleSourceKind,
   ElementIdentity,
   ElementStyles,
 } from "../rules/types"
@@ -45,6 +46,7 @@ export interface WireRule {
 export type ScanPageRequest = {
   type: "SCAN_PAGE";
   rules: WireRule[];
+  ruleSource?: RuleSourceKind;
 };
 
 export type ScanPageResponse = {
@@ -96,6 +98,32 @@ export function deserializeExpected(
     case "oneOf":
       return wireExpected
   }
+}
+
+/**
+ * Render a DesignRule.expected value as a human-readable string for
+ * reporting (Markdown / Coding Agent). RegExp values serialize to the
+ * JS-literal form `"/source/flags"` so `JSON.stringify` does not
+ * collapse them to "{}". Range objects render as `{min: N, max: N}`;
+ * arrays render as `[a, b, c]`; primitives via `String(...)`.
+ */
+export function serializeExpectedForReport(expected: unknown): string {
+  if (expected instanceof RegExp) {
+    return `/${expected.source}/${expected.flags}`
+  }
+  if (typeof expected === "string") return JSON.stringify(expected)
+  if (typeof expected === "number") return String(expected)
+  if (Array.isArray(expected)) {
+    return `[${expected.map(serializeExpectedForReport).join(", ")}]`
+  }
+  if (typeof expected === "object" && expected !== null) {
+    const obj = expected as Record<string, unknown>
+    if (typeof obj["min"] === "number" && typeof obj["max"] === "number") {
+      return `{min: ${obj["min"]}, max: ${obj["max"]}}`
+    }
+    return JSON.stringify(expected)
+  }
+  return String(expected)
 }
 
 export function ruleToWire(rule: DesignRule): WireRule {

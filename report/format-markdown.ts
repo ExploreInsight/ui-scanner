@@ -2,6 +2,7 @@
 import type { AuditFinding, AuditReport, RuleCategory } from "../rules/types"
 
 // ** import lib
+import { serializeExpectedForReport } from "../contents/types"
 import { summarizeSourceResolution } from "./group-findings"
 
 function formatTimestamp(ts: number): string {
@@ -87,7 +88,7 @@ export function formatMarkdown(report: AuditReport): string {
       lines.push(`  - Rule: \`${v.ruleId}\``)
       lines.push(`  - Finding: \`${v.findingId}\``)
       lines.push(`  - Property: \`${v.property}\``)
-      lines.push(`  - Expected: \`${JSON.stringify(v.expected)}\``)
+      lines.push(`  - Expected: \`${serializeExpectedForReport(v.expected)}\``)
       lines.push(`  - Actual: \`${v.actual ?? "null"}\``)
       lines.push(`  - Severity: ${v.severity}`)
       if (v.element?.cssPath) {

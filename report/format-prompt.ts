@@ -2,6 +2,7 @@
 import type { AuditFinding, AuditReport } from "../rules/types"
 
 // ** import lib
+import { serializeExpectedForReport } from "../contents/types"
 import { summarizeSourceResolution } from "./group-findings"
 
 function formatLocation(
@@ -62,7 +63,7 @@ export function formatPrompt(
     for (const v of group.findings) {
       lines.push(`- **${v.description}** (finding ${v.findingId})`)
       lines.push(`  - Property: \`${v.property}\``)
-      lines.push(`  - Expected: \`${JSON.stringify(v.expected)}\``)
+      lines.push(`  - Expected: \`${serializeExpectedForReport(v.expected)}\``)
       lines.push(`  - Actual: \`${v.actual ?? "null"}\``)
       lines.push(`  - Severity: ${v.severity}`)
       if (v.element?.cssPath) {
