@@ -303,6 +303,21 @@ describe("default rules do not overmatch", () => {
     expect(classes).not.toContain("flexible")
     expect(classes).not.toContain("flexbox")
   })
+
+  test("radius-card selector matches product-card / stats-card / dashboard-card", () => {
+    // Regression: tightening [class*='card'] to [class~='card'] would
+    // miss legitimate card-class names. Substring matching is the
+    // intended behavior for this rule.
+    happyDocument.body.innerHTML = `
+      <div class="product-card"></div>
+      <div class="stats-card"></div>
+      <div class="dashboard-card"></div>
+    `
+    const matched = Array.from(
+      happyDocument.querySelectorAll(cardRadius.selector),
+    )
+    expect(matched).toHaveLength(3)
+  })
 })
 
 // ───────────────────────────────────────────────────────────────────────

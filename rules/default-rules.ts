@@ -72,7 +72,7 @@ export const DEFAULT_RULES: DesignRule[] = [
     id: "radius-card",
     category: "border-radius",
     property: "border-radius",
-    selector: ".card, [class~='card'], article",
+    selector: ".card, [class*='card'], article",
     operator: "regex",
     expected: /^(?:4|8)px$/,
     severity: "warning",
