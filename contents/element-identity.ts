@@ -6,6 +6,51 @@ const TEXT_PREVIEW_LIMIT = 50
 
 let scanCounter = 0
 
+export class ScanIdentityRegistry {
+  private readonly idByElement = new WeakMap<Element, string>()
+  private readonly entries: Array<{ el: Element; priorValue: string | null }> = []
+
+  assign(el: Element): string {
+    const priorValue = el.getAttribute(SCAN_ID_ATTR)
+    let id = this.idByElement.get(el)
+    if (id && this.entries.find((e) => e.el === el)) {
+      return id
+    }
+    if (!id) {
+      id = makeScanId()
+      this.idByElement.set(el, id)
+    }
+    if (priorValue !== null) {
+      el.setAttribute(SCAN_ID_ATTR, id)
+      const existing = this.entries.find((e) => e.el === el)
+      if (existing) existing.priorValue = priorValue
+      else this.entries.push({ el, priorValue })
+    } else {
+      el.setAttribute(SCAN_ID_ATTR, id)
+      const existing = this.entries.find((e) => e.el === el)
+      if (!existing) this.entries.push({ el, priorValue: null })
+    }
+    return id
+  }
+
+  clearAll(): void {
+    for (const { el, priorValue } of this.entries) {
+      if (priorValue === null) {
+        el.removeAttribute(SCAN_ID_ATTR)
+      } else {
+        el.setAttribute(SCAN_ID_ATTR, priorValue)
+      }
+    }
+    this.entries.length = 0
+  }
+
+  size(): number {
+    return this.entries.length
+  }
+}
+
+export const ScanContext = ScanIdentityRegistry
+
 export function makeScanId(): string {
   scanCounter += 1
   const random = Math.random().toString(36).slice(2, 8)
@@ -60,10 +105,7 @@ export function generateCssPath(el: Element): string | null {
   return parts.length > 0 ? parts.join(" > ") : null
 }
 
-export function captureIdentity(
-  el: Element,
-  scanId: string,
-): ElementIdentity {
+export function captureIdentity(el: Element, scanId: string): ElementIdentity {
   const rect = el.getBoundingClientRect()
   const identity: ElementIdentity = {
     scanId,

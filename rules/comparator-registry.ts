@@ -16,6 +16,7 @@ export interface ComparisonResult {
 export type Comparator = (
   actual: string | null,
   expected: unknown,
+  tolerance?: number,
 ) => ComparisonResult
 
 export const RULE_OPERATORS: readonly RuleOperator[] = [

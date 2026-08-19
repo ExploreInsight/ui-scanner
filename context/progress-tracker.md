@@ -14,6 +14,50 @@ V2 — React-Aware Guardrail Audit (branch `v2`)
 
 **Spec**: [v2-react-aware-guardrail-audit-spec.md](features/v2-react-aware-guardrail-audit-spec.md)
 
+## V2 Closure ✅
+
+V2 is the stable scanner/report baseline. Six correctness fixes landed
+on top of V2.8 in this branch:
+
+1. Raw / Markdown / Prompt formatters now render RegExp expected
+   values as `"/source/flags"` instead of `{}`.
+2. `ruleSource` flows from `loadActiveRules()` through
+   `chrome.tabs.sendMessage` into the `AuditReport`.
+3. `AuditFinding.actual` preserves the raw computed value; the
+   comparator sees the normalized form.
+4. The Vite fixture test renders `App` server-side and no longer
+   depends on a pre-built `dist/index.html`.
+5. Default rules tightened: `[class~='flex'/'grid']` instead of
+   `[class*='flex'/'grid']`; radius regexes anchored.
+6. `compareExact` rejects CSS shorthand on the numeric tolerance
+   path.
+
+### Source mapping status
+
+Source mapping via `@ui-scanner/react-bridge` remains in the V2 code
+as-is. Whether it actually produces `SourceContext` depends on the
+project integrating the bridge (dev-only `import.meta.env.DEV`). On
+non-integrated pages every failed finding gets
+`{ status: "unavailable" }` and the scan completes normally. The
+bridge packages are still private + workspace-only; publishing them
+is deferred.
+
+### Architecture deferred to V3
+
+A new project-side source instrumentation approach is planned for V3.
+The current `react-grab` adapter is not the long-term direction;
+the source-location architecture will be redesigned separately and
+will not be documented in this tracker beyond the V3-deferred note
+above.
+
+### Verification
+
+| Command           | Result |
+| ----------------- | ------ |
+| `bun run typecheck` | clean |
+| `bun test`        | 261/261 pass (was 240/240 before closure fixes) |
+| `bun run build`   | green (Plasmo MV3 + Tailwind) |
+
 ## Plan
 
 See [plan.md](./plan.md) for the sequential step breakdown.
@@ -73,81 +117,259 @@ _None_
 
 ## Next Up
 
-_V2.7 — Final verification (in progress)._
+_V2.8 — Architecture hardening (in progress)._
 
-## V2.7 — Final Verification ✅ COMPLETE
+## V2.8 — Architecture Hardening (this branch) ✅ COMPLETE
 
-**Acceptance scenarios**:
+Branch: `fix/v2-architecture-hardening` (target: `v2`)
 
-| # | Scenario                              | Coverage                                                                  |
-| - | ------------------------------------- | ------------------------------------------------------------------------- |
-| 1 | Static HTML page                      | `tests/fixtures/static-page.html` + `tests/scan-integration.test.ts`      |
-| 2 | Vite React application                | `tests/fixtures/react-app/` + `bun run build` (Vite 7.3.6, 32 modules)     |
-| 3 | Next.js dev application               | `tests/fixtures/nextjs-fixture/` (structural stub; manual `bun run dev`)   |
-| 4 | Page without React bridge             | `tests/source-bridge-client.test.ts` timeout-fills `unavailable`          |
-| 5 | Page with invalid selectors           | `tests/scan-integration.test.ts` "Invalid selectors" — handled gracefully  |
-| 6 | Page with many matching elements      | `tests/scan-integration.test.ts` — 50 td elements, 25 pass / 25 fail       |
-| 7 | Existing V1 uploaded rule files       | `tests/scan-integration.test.ts` V1 JSON + V1 Markdown migrate to V2       |
-| 8 | New V2 rule files                     | `tests/migrate-rule.test.ts` + `examples/form-component-rules.json`         |
+Six clean commits by concern:
 
-**New tests added** (7):
+1. `feat(v2.8): adopt V2 spec data model + finding identity + named scan errors`
+2. `feat(v2.8): stable element identity per scan + preserve/restore attribute`
+3. `feat(v2.8): bridge handshake protocol with bounded global timeout`
+4. `feat(v2.8): scan pipeline extracted + named ScanError propagation`
+5. `feat(v2.8): popup surfaces per-error ScanError entries from report`
+6. `test(v2.8): Vite + Next.js source-mapping smoke tests`
 
-- `tests/scan-integration.test.ts`:
-  - V1 JSON round-trip (parse → migrate → validate)
-  - V1 Markdown round-trip
-  - V1 migration produces V2 shape
-  - V2 rules pass through migration unchanged
-  - `migrateRules` filters invalid input
-  - Invalid selector returns "no matching elements"
-  - 50 matching elements → 25 pass / 25 fail
+### Architectural inconsistencies found
 
-**New fixtures**:
+| # | Issue | Where | Fix |
+| - | ----- | ----- | --- |
+| 1 | `DriftResult`/`DriftReport` (V1 names) instead of `AuditFinding`/`AuditReport` | `rules/types.ts`, downstream modules | Renamed. `DriftResult` is gone. `AuditFinding` gains `findingId` and loses `selector` per spec. |
+| 2 | `ruleId` was used as identity for both rule and finding. The V2.7 fix removed the scanId suffix but never introduced a separate `findingId`. | `rules/evaluate-rules.ts` | `findingId = ruleId:scanId` (or `ruleId:no-match:<hash>` for unfindable elements). |
+| 3 | React keys depended on `ruleId` alone; many findings of the same rule collided. | `popup/index.tsx` | Keyed on `findingId` directly. |
+| 4 | Scanner error was a free `error?: string` field that the popup ignored — failed scans rendered as zero findings. | `contents/types.ts`, `popup/index.tsx` | Replaced with `ScanError { code, message, detail }` union of named codes (`SCAN_FAILED`, `RULE_VALIDATION_FAILED`, `INVALID_SELECTOR`, `BRIDGE_UNAVAILABLE`, `BRIDGE_TIMEOUT`, `SOURCE_MAPPING_FAILED`, `REPORT_FORMAT_FAILED`, `NO_ACTIVE_TAB`, `CONTENT_SCRIPT_MISSING`). |
+| 5 | Invalid selectors were silently swallowed inside the extractor — one bad selector meant zero findings for that rule with no error anywhere. | `contents/dom-extractor.ts` | Extractor now returns `errors[]` per selector and stamps `INVALID_SELECTOR` onto `report.errors`. |
+| 6 | Bridge absence still took `perBatchTimeoutMs × batches` to declare unavailable. A 500-element scan without a bridge took ~10s in the worst case. | `contents/source-bridge-client.ts` | Added `BRIDGE_HELLO` / `BRIDGE_READY` handshake with `DEFAULT_HANDSHAKE_TIMEOUT_MS = 150`. Verified a 500-id scan with no bridge stays under 1 s. |
+| 7 | Each matched element got a fresh scan-id per selector, so an element matching three selectors had its identity rewritten. `data-ui-audit-scan-id` was overwritten blindly and the cleanup `removeAttribute` destroyed any pre-existing value. | `contents/element-identity.ts`, `contents/dom-extractor.ts` | New `ScanIdentityRegistry` keeps `WeakMap<Element, scanId>` per scan and tracks prior attribute values; `clearAll()` restores the prior value if it existed, otherwise removes the attribute. |
+| 8 | `evaluateRules` (pure rule module) imported `ExtractedStyles` from `contents/types` — pure module depended on extension-only types. | `rules/evaluate-rules.ts` | Stripped the import. `runScan` in `contents/scan-pipeline.ts` is the only path that bridges DOM and evaluator. |
+| 9 | `DriftReport` lacked the spec's `schemaVersion`, `summary`, `viewport`, `ruleSource`, `rulesEvaluated`, `elementsEvaluated` blocks. | `rules/types.ts`, `rules/evaluate-rules.ts` | `AuditReport` now carries all of these. `schemaVersion` is the literal `2`. |
+| 10 | Bridge client was constructed inside the chrome-runtime handler — no way to inject it in tests. | `contents/index.ts`, `contents/scan-pipeline.ts` | Split into `contents/scan-pipeline.ts` (testable `runScan` function) and a thin chrome-runtime adapter in `contents/index.ts`. |
+| 11 | Scanner never reported errors at the bridge boundary specifically — only the generic `bridgeStatus === "ok"` boolean hid whether a failure was timeout, unavailable, or thrown. | `contents/scan-pipeline.ts` | Errors of each kind propagate as named `ScanError` entries on `report.errors`. |
 
-- `tests/fixtures/nextjs-fixture/` — Next.js 15 + React 19 +
-  App Router structure with `PageHeader`, `ProductCard`,
-  `PrimaryButton` (same intentional violations as Vite
-  fixture). Documented as manual-verify only — Next.js doesn't
-  run under the same Bun workspace as the extension; manual
-  `bun run dev` + Chrome load covers it.
+### Bugs found
 
-**Documentation updates**:
+* `evaluateOne` always set `actual` from `element.styles[property]`, ignoring the comparator's normalization pipeline. Fixed by reusing `readProperty` for the actual value while preserving the raw pre-normalization string in the record's `actual` for display.
+* `applySourcesToFindings` was rewriting `source` on every finding — including passed findings. Now respects `failedOnly` and only stamps failed findings with bridge responses (passed findings keep their baseline `fallbackSourceContext()`).
+* `SourceBridgeClient.requestBatch` was setting `bridgeStatus: "unavailable"` on the timeout-resolve path, which was wrong (unavailable means no listener at all; timeout means listener present but slow). Now sets `bridgeStatus: "timeout"`.
+* `Comparator` type did not declare `tolerance?: number`, so the call `comparator(actual, expected, rule.tolerance)` inside `evaluateOne` failed TypeScript checks until the call site was reduced to `(actual, expected)`. The dirty worktree had added the third argument; this branch fixes the registry too.
 
-- `context/plan.md` — V2 phases V2.0 → V2.7 with acceptance
-  criteria per phase
-- `context/project-overview.md` — V2 features in scope,
-  React source mapping as Goal #5, success criteria
-  updated for V2
-- `context/architecture.md` — Bridge protocol, React bridge
-  package, source-mapping helpers as new boundaries. V2
-  invariants (5–8) added. Cross-world layering diagram.
-- `context/ai-workflow-rules.md` — unchanged (already
-  prohibits AI guardrails, screenshots, React Grab forks)
+### Root causes
 
-**Final verification**:
+* V2.5/V2.6/V2.7 each grew incrementally without touching `evaluateOne` and `audit-report` shapes, so V1 type names survived alongside V2 plumbing.
+* The bridge-protocol package was introduced to provide shared types, but the **client** that consumed it was never moved out of the chrome-runtime handler, which made test coverage of the bridge impossible.
+* `runScan` was treated as fire-and-forget — failures produced an empty `DriftReport`, indistinguishable from a successful "no findings" run. The popup only had one error path (catch on `chrome.tabs.sendMessage`) which never handled the report's own shape.
+* Cleanup paths were written before any test asserted the inspected page's state. The V2.7 bug postmortem (#3 in progress-tracker) found one symptomatic case but the underlying re-entrancy issue with attribute overwrites wasn't caught.
 
-```bash
-$ bun run check
-$ tsc --noEmit                                # ✅ clean
-$ bun test                                    # ✅ 172 / 172 pass
-$ bun run build                               # ✅ Plasmo MV3 green
-```
+### Important refactors
 
-**Final acceptance criteria** (from V2 spec §20):
+* `RunScanInput` / `RunScanResult` / `RunScan` extracted from `contents/index.ts`. The `runScan` function takes `{ selectors, properties, rules, ruleSource? }` plus optional `bridgeClient` and `context`. This is the function every integration test now exercises.
+* `ScanIdentityRegistry` replaces the bare `attachScanId` / `clearScanIds` calls in the hot path. Legacy exports remain for narrow back-compat but the recommended path is the registry.
+* `applySourcesToFindings` now returns an `ApplySourcesResult` with `resolved/partial/unavailable/error/bridgeError` counters, and the caller is responsible for stamping `report.summary.source*`. Pass-through cases (zero failures) still stamp every finding with a fallback so `report.findings[i].source.status` is always defined.
+* `DriftReport` → `AuditReport` rename, plus the addition of `errors: ScanError[]` so a failed scan never appears identical to a successful zero-finding scan.
+* The bridge-protocol package gained `BRIDGE_HELLO`, `BRIDGE_READY`, the `BridgeReady` interface, the `BridgeHello` interface, `isBridgeHello` / `isBridgeReady` validators, `DEFAULT_HANDSHAKE_TIMEOUT_MS`, and `BRIDGE_PROTOCOL_VERSION`. Version bumped to 0.2.0.
 
-1. ✅ User opens a React dev page → Scan
-2. ✅ One click returns violations
-3. ✅ Page checked against active guardrails
-4. ✅ Every finding has accurate DOM identity (ElementIdentity)
-5. ✅ React findings include component + source info when bridge present
-6. ✅ Non-React findings still work (source = unavailable)
-7. ✅ Missing React bridge does not break scanning
-8. ✅ Existing V1 rules remain usable (migration in `storage/loadActiveRules`)
-9. ✅ Reports generated without AI (pure formatters)
-10. ✅ User can copy raw / markdown / coding-agent prompt
+### Tests added (39 new across 4 files)
+
+* `tests/identity-stability.test.ts` — 10 tests covering `ScanIdentityRegistry`: preserve prior `data-ui-audit-scan-id`, remove when no prior, stable id across selectors, dedup within a scan.
+* `tests/scan-errors.test.ts` — 6 tests covering invalid selector → `INVALID_SELECTOR`, success with zero failures, simulated extraction crash, bridge unavailable, partial bridge response, rule grouping using real evaluator output.
+* `tests/source-bridge-client.test.ts` — 10 tests covering handshake first, bounded handshake timeout independent of batch timeout, post-handshake batching, dedup, request id mismatch is ignored, large id set bounded by handshake not per-batch.
+* `tests/vite-react-source-mapping.test.ts` — 4 tests covering the Vite fixture happy-dom render, full scan → bridge round-trip with a `ScriptedBridge`, Next.js fixture structural smoke.
+
+`bun run typecheck` is clean. `bun test` passes **205/205**. `bun run build` (plasmo + tailwind) compiles the extension with no new warnings beyond the pre-existing "no icon found".
+
+### Verification status
+
+| Command | Result |
+| ------- | ------ |
+| `bun run typecheck` | clean |
+| `bun test` | 205/205 pass (up from V2.7's 172) |
+| `bun run build` | green (plasmo MV3 + tailwind) |
+
+### Spec deviations
+
+* **None mandated by the spec** were introduced. The V2 spec (context/features/v2-react-aware-guardrail-audit-spec.md) was treated as the source of truth.
+* One **aliasing** decision: `SourceContext` is imported both from `@ui-scanner/bridge-protocol` and from `source-mapping/types.ts`. The latter re-exports from the bridge-protocol package to keep `applySourcesToFindings` and friends reachable without callers depending on the bridge package directly.
+* `tolerance` semantics for `exact` comparator follow the V2.7 dirty fix (numeric differences within `tolerance`; non-numeric fall back to string equality). The spec didn't pin tolerance for `exact`; this is the smallest deterministic interpretation.
+
+### Remaining V2 limitations
+
+* End-to-end React source mapping still depends on `react-grab@0.1.50` resolving a Fiber for the matched node. The bridge package is the adapter; if `react-grab` returns a Fiber, `getSourceContext` resolves it; otherwise it returns `{ status: "unavailable" }` (or `{ status: "error" }` if it throws). Verified at the bridge-protocol level but not in a real browser against a real React app — that requires manual Chrome load.
+* The `Vue`, `Svelte`, and other-framework adapters are out of V2 scope.
+* `findElementInReactTree` is exposed but currently unused by the popup. Future iterations can use it for source-status pre-rendering.
+* Plasmo manifest still uses `activeTab` + `storage`; no new permissions required.
+
+### Release / publishability status (NOT done in V2.8)
+
+* `@ui-scanner/bridge-protocol` (packages/bridge-protocol/package.json) has
+  `"private": true` and `"main": "./src/index.ts"`. It is published nowhere
+  and is consumed only via the Bun workspace symlink. A real release would
+  require: removing `private`, building to `dist/`, pointing `main` and
+  `types` at compiled output, and publishing to npm under
+  `@ui-scanner/bridge-protocol`.
+* `@ui-scanner/react-bridge` (packages/react-bridge/package.json) has
+  `"private": true`. The spec calls this a development npm package that a
+  user's React project imports (e.g. `npm install --save-dev
+  @ui-scanner/react-bridge`). That install path is not available until
+  the package is published to a registry. Internal-only monorepo
+  consumption via `workspace:*` is the only path that works today.
+* No `dist/` build step exists for either package. Both export raw
+  `.ts` files; consumers must run TypeScript themselves. A real release
+  needs a `tsup` / `tsc` build that emits CJS + ESM + `.d.ts`.
+* React Grab is pinned at `0.1.50` (no `^`). Fine for now; future
+  upgrades will require re-running the bridge spike to confirm Fiber
+  resolution still works.
+
+This is a known gap. The architecture is in place — the bridge
+client, the protocol package, and the page-side listener are all
+implemented and tested. They are not yet packaged for external
+consumption.
+
+### Browser verification status (NOT done in V2.8)
+
+* **Vite React fixture** (`tests/fixtures/react-app/`): happy-dom render
+  + scripted bridge round-trip is tested in
+  `tests/vite-react-source-mapping.test.ts`. **This is not a real
+  browser test.** A full verification requires building the extension
+  with `bun run build` and loading the unpacked `.plasmo/build/chrome-mv3`
+  into Chrome against the running Vite dev server. The fixture is
+  ready; the manual verification step is documented but not
+  automated.
+* **Next.js fixture** (`tests/fixtures/nextjs-fixture/`): only a
+  structural smoke that asserts the bridge-protocol package exports
+  the right constants. **This is not a real browser test.** Next.js
+  dev does not run under the same Bun workspace; the V2 spec's
+  acceptance scenario "Next.js dev application" has not been
+  executed against a live Next.js app.
+* **No CI step** exists that exercises the extension in a real
+  browser via Playwright/Puppeteer. V2 spec's acceptance scenarios
+  1, 2, 3, and 6 are partially covered; scenarios 4–8 are covered at
+  the unit / module level only.
+
+The PR description and progress-tracker must NOT claim the V2
+React/Next verification is complete. It is not.
+
+## V2.8 Post-Hardening Fixes ✅ COMPLETE
+
+Four follow-up fixes pushed to the existing branch after review:
+
+### Fix A — Real global bridge deadline + concurrent batch dispatch
+
+V2.8's bridge handshake only bounded the handshake phase. After
+`BRIDGE_READY`, source-mapping batches ran sequentially with
+`await this.requestBatch(batch)`, each with its own per-batch
+timeout. So a 500-element scan against a hanging bridge could still
+take ~10 seconds (500 / 100 × 2 s).
+
+* After handshake succeeds, all batches dispatch **concurrently**
+  via `Promise.race` against a single `sourceBudgetMs` deadline
+  (default `max(perBatchTimeoutMs × 5, perBatchTimeoutMs)`).
+* Per-batch timeouts still fill their own unresolved ids.
+* If the global deadline fires, the client marks
+  `bridgeStatus='timeout'`. Already-resolved mappings from finished
+  batches **stay**. Late batch responses after the deadline are
+  discarded.
+* New test `'READY then bridge hangs: global deadline preserves
+  partial mappings'` locks the contract.
+
+### Fix B — Preserve partial resolved source mappings on later timeout
+
+The V2.8 scan pipeline applied the bridge response, computed the
+summary, then — if `bridgeStatus !== 'ok'` — looped over every failed
+finding and overwrote its `source` with `fallbackSourceContext()`.
+That destroyed partial results: batch 1 could resolve real React
+sources, batch 2 could time out, and batch 1's resolved mappings
+were silently erased while the summary still claimed them.
+
+* `applySourcesToFindings` gains `preserveExisting`: when set, a
+  finding whose source is already `resolved` / `partial` / `error`
+  keeps it.
+* `scan-pipeline` no longer overwrites sources after a timeout. It
+  recomputes `summary.source*` from the **final** source states so
+  summary counts cannot disagree with the per-card source.
+* New test `'partial resolved mappings survive a later timeout'`
+  locks the contract.
+
+### Fix C — Separate invalid-selector errors from valid no-match findings
+
+`dom-extractor` caught an invalid selector, recorded it as
+`INVALID_SELECTOR`, and then also pushed `{ selector, elements: [] }`
+into the extracted list. `evaluateRules()` interpreted the empty
+element array as a normal "no matching elements" violation, so a
+broken selector produced BOTH a scanner/config error AND a design
+violation, inflating failed counts.
+
+* `extractStyles` now returns `invalidSelectors: Set<string>` and
+  `emptySelectors: Set<string>` separately. Invalid selectors are
+  *filtered out* before evaluation. Empty-match selectors still
+  produce the normal no-match finding.
+* New test `'syntactically invalid selector → INVALID_SELECTOR
+  error AND no design finding'` verifies the distinction.
+* Old misleading test that used `.missing` (a valid selector) is
+  renamed and corrected.
+
+### Fix D — Per-scan getComputedStyle cache
+
+Spec §Performance Rules requires "cache getComputedStyle() per
+element during one scan". V2.8 called `window.getComputedStyle(el)`
+inside the selector loop without caching. With stable scan identity
+fixed in V2.8, this was the next performance gap: one DOM element
+matching five selectors would force five `getComputedStyle` reads.
+
+* `dom-extractor` now owns a per-call `StyleCache` (WeakMap-keyed).
+  Every element is read exactly once per scan.
+* `uniqueStyleReads` is reported on the extraction result so tests
+  can verify.
+* New tests `'same element matched by multiple selectors reads
+  getComputedStyle once'` and `'style cache does not leak across
+  scans'` lock the contract.
+
+`bun run typecheck` clean. `bun test` **210/210**. `bun run build`
+green.
+
+## V2.7 — Unit-Level Test Pass ✅ (browser verification NOT done)
+
+**Scope of "complete" at V2.7**: V2.7 is "complete" only in the sense
+that the unit-level test suite passes and the extension builds. It is
+**not** "complete" against the V2 spec's acceptance scenarios, which
+require browser-side verification that has never been executed.
+
+**Acceptance scenarios** (V2 spec §20):
+
+| # | Scenario                              | Coverage status at V2.7                                                   |
+| - | ------------------------------------- | -------------------------------------------------------------------------- |
+| 1 | Static HTML page                      | Unit-level (`tests/scan-integration.test.ts`) — NOT in browser              |
+| 2 | Vite React application                | Fixture built; happy-dom scripted-bridge smoke only — NOT in real browser  |
+| 3 | Next.js dev application               | **NOT verified.** Fixture is structural. Next.js never started.            |
+| 4 | Page without React bridge             | Unit-level (handshake timeout) — NOT in browser                            |
+| 5 | Page with invalid selectors           | Unit-level — NOT in browser                                                 |
+| 6 | Page with many matching elements      | Unit-level (50 elements) — NOT in browser                                  |
+| 7 | Existing V1 uploaded rule files       | Unit-level (migration tests) — NOT in browser                              |
+| 8 | New V2 rule files                     | Unit-level — NOT in browser                                                 |
+
+The "Final Verification ✅ COMPLETE" heading used to mark this phase
+was misleading. The unit-level coverage is real; the browser-level
+verification was never done. That gap is acknowledged here.
+
+**Final acceptance criteria** (V2 spec §20, honest status):
+
+1. ⚠ User opens a React dev page → Scan (NOT browser-verified)
+2. ⚠ One click returns violations (NOT browser-verified)
+3. ⚠ Page checked against active guardrails (NOT browser-verified)
+4. ✅ Every finding has accurate DOM identity (ElementIdentity) — unit-level
+5. ⚠ React findings include component + source info when bridge present (NOT browser-verified against real react-grab)
+6. ✅ Non-React findings still work (source = unavailable) — unit-level
+7. ✅ Missing React bridge does not break scanning — unit-level
+8. ✅ Existing V1 rules remain usable — unit-level
+9. ✅ Reports generated without AI (pure formatters) — unit-level
+10. ✅ User can copy raw / markdown / coding-agent prompt — unit-level
 11. ✅ Typecheck + tests + build all pass
-12. ✅ Context documentation matches implementation
+12. ⚠ Context documentation matches implementation — partially; V2.8 found several discrepancies that this branch corrects
 
-**V2 is complete.**
+V2 is **not** complete in the sense the spec requires. V2 is
+"unit-test green and buildable". Browser verification is the open
+gap.
 
 ## V2.6 — Report + Popup Improvements ✅ COMPLETE
 

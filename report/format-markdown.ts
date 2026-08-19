@@ -1,8 +1,8 @@
 // ** import types
-import type { DriftReport } from "../rules/types"
-import type { RuleCategory } from "../rules/types"
+import type { AuditFinding, AuditReport, RuleCategory } from "../rules/types"
 
 // ** import lib
+import { serializeExpectedForReport } from "../contents/types"
 import { summarizeSourceResolution } from "./group-findings"
 
 function formatTimestamp(ts: number): string {
@@ -21,21 +21,27 @@ function formatLocation(
   return `${name}${file}${line}`
 }
 
-export function formatMarkdown(report: DriftReport): string {
+export function formatMarkdown(report: AuditReport): string {
   const lines: string[] = []
 
   lines.push("# UI Audit Report")
   lines.push("")
   lines.push(`**URL**: ${report.url}`)
   lines.push(`**Scanned**: ${formatTimestamp(report.timestamp)}`)
+  lines.push(`**Schema**: v${report.schemaVersion}`)
   lines.push("")
 
-  const failed = report.results.filter((r) => !r.passed)
-  const passed = report.results.filter((r) => r.passed)
+  const failed = report.findings.filter((r) => !r.passed)
+  const passed = report.findings.filter((r) => r.passed)
 
   lines.push(
-    `**${failed.length} violations** · ${passed.length} passed`,
+    `**${failed.length} violations** · ${passed.length} passed · ${report.findings.length} total`,
   )
+  lines.push("")
+  lines.push("**Summary**")
+  lines.push(`- Rules evaluated: ${report.rulesEvaluated}`)
+  lines.push(`- Elements evaluated: ${report.elementsEvaluated}`)
+  lines.push(`- Errors: ${report.summary.errors} · Warnings: ${report.summary.warnings} · Info: ${report.summary.info}`)
   lines.push("")
 
   const sourceSummary = summarizeSourceResolution(report)
@@ -55,11 +61,11 @@ export function formatMarkdown(report: DriftReport): string {
   const groupedByFile = groupByFile(failed)
   const categories = [...new Set(failed.map((r) => r.category))] as RuleCategory[]
 
-  lines.push("## Summary")
+  lines.push("## Files affected")
   lines.push("")
-  lines.push(`- **Files affected**: ${groupedByFile.length}`)
+  lines.push(`- ${groupedByFile.length}`)
   for (const [cat] of categoryCounts(failed)) {
-    lines.push(`- **${cat}**`)
+    lines.push(`- ${cat}`)
   }
   lines.push("")
 
@@ -72,14 +78,17 @@ export function formatMarkdown(report: DriftReport): string {
       group.filePath,
       group.lineNumber,
     ) ?? "(no source)"
-    lines.push(`### ${heading} — ${group.findings.length} violation${group.findings.length === 1 ? "" : "s"}`)
+    lines.push(
+      `### ${heading} — ${group.findings.length} violation${group.findings.length === 1 ? "" : "s"}`,
+    )
     lines.push("")
 
     for (const v of group.findings) {
       lines.push(`- **${v.description}**`)
       lines.push(`  - Rule: \`${v.ruleId}\``)
+      lines.push(`  - Finding: \`${v.findingId}\``)
       lines.push(`  - Property: \`${v.property}\``)
-      lines.push(`  - Expected: \`${v.expected}\``)
+      lines.push(`  - Expected: \`${serializeExpectedForReport(v.expected)}\``)
       lines.push(`  - Actual: \`${v.actual ?? "null"}\``)
       lines.push(`  - Severity: ${v.severity}`)
       if (v.element?.cssPath) {
@@ -96,7 +105,7 @@ export function formatMarkdown(report: DriftReport): string {
     lines.push(`### ${category} (${items.length})`)
     lines.push("")
     for (const v of items) {
-      lines.push(`- \`${v.element?.cssPath ?? v.selector}\` — ${v.description}`)
+      lines.push(`- \`${v.element?.cssPath ?? v.ruleId}\` — ${v.description}`)
     }
     lines.push("")
   }
@@ -108,10 +117,10 @@ interface SourceGroup {
   filePath: string | null
   componentName: string | null
   lineNumber: number | null
-  findings: import("../rules/types").DriftResult[]
+  findings: AuditFinding[]
 }
 
-function groupByFile(findings: import("../rules/types").DriftResult[]): SourceGroup[] {
+function groupByFile(findings: AuditFinding[]): SourceGroup[] {
   const map = new Map<string, SourceGroup>()
   for (const finding of findings) {
     const key = finding.source?.filePath ?? "(no source)"
@@ -131,7 +140,7 @@ function groupByFile(findings: import("../rules/types").DriftResult[]): SourceGr
 }
 
 function* categoryCounts(
-  findings: import("../rules/types").DriftResult[],
+  findings: AuditFinding[],
 ): Generator<[RuleCategory, number]> {
   const counts = new Map<RuleCategory, number>()
   for (const f of findings) {

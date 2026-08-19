@@ -20,6 +20,7 @@ function parsePx(value: string): number | null {
 export function compareRange(
   actual: string | null,
   expected: unknown,
+  tolerance?: number,
 ): ComparisonResult {
   if (actual === null) {
     return { passed: false, reason: "value missing" }
@@ -31,6 +32,10 @@ export function compareRange(
     }
   }
 
+  const tol = tolerance !== undefined && tolerance >= 0 ? tolerance : 0
+  const min = expected.min - tol
+  const max = expected.max + tol
+
   const px = parsePx(actual)
   if (px === null) {
     const numeric = Number(actual)
@@ -40,8 +45,8 @@ export function compareRange(
         reason: `cannot parse '${actual}' as number`,
       }
     }
-    return { passed: numeric >= expected.min && numeric <= expected.max }
+    return { passed: numeric >= min && numeric <= max }
   }
 
-  return { passed: px >= expected.min && px <= expected.max }
+  return { passed: px >= min && px <= max }
 }

@@ -1,5 +1,5 @@
 // ** import types
-import type { DriftReport, DriftResult } from "../rules/types"
+import type { AuditReport, AuditFinding, ScanError } from "../rules/types"
 import type { GroupBy, SourceGroup } from "../report/group-findings"
 
 // ** import lib
@@ -14,12 +14,17 @@ import {
   groupFailedFindings,
   summarizeSourceResolution,
 } from "../report/group-findings"
+import {
+  coerceReport,
+  isValidReport,
+  validateReport,
+} from "./report-validation"
 
 // ** import styles
 import "./tailwind.out.css"
 
-import * as React from "react"
-import { useState } from "react"
+import React, { type ReactElement, useState } from "react"
+import { createRoot } from "react-dom/client"
 
 const GROUP_OPTIONS: Array<{ value: GroupBy; label: string }> = [
   { value: "component", label: "Component" },
@@ -27,10 +32,61 @@ const GROUP_OPTIONS: Array<{ value: GroupBy; label: string }> = [
   { value: "rule", label: "Rule" },
 ]
 
+interface PopupErrorInfo {
+  message: string
+  stack?: string
+}
+
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: PopupErrorInfo | null }
+> {
+  override state = { error: null as PopupErrorInfo | null }
+
+  static getDerivedStateFromError(error: unknown): { error: PopupErrorInfo } {
+    const message =
+      error instanceof Error ? error.message : String(error)
+    const stack = error instanceof Error ? error.stack : undefined
+    return { error: { message, stack } }
+  }
+
+  override componentDidCatch(error: unknown, info: React.ErrorInfo): void {
+    // eslint-disable-next-line no-console
+    console.error("popup error boundary caught", error, info)
+  }
+
+  override render(): React.ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="bg-gray-900 text-gray-100 p-4 min-h-screen font-sans">
+          <h1 className="text-lg font-semibold text-red-400 m-0">
+            UI Audit — internal error
+          </h1>
+          <div className="mt-3 px-3 py-2 bg-red-900 rounded-md text-[12px] text-red-300">
+            {this.state.error.message}
+          </div>
+          {this.state.error.stack && (
+            <pre className="mt-2 text-[10px] text-gray-500 whitespace-pre-wrap break-all">
+              {this.state.error.stack}
+            </pre>
+          )}
+          <button
+            className="mt-3 w-full py-2 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-md text-sm"
+            onClick={() => this.setState({ error: null })}
+          >
+            Reset
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 function IndexPopup() {
-  const [report, setReport] = useState<DriftReport | null>(null)
+  const [report, setReport] = useState<AuditReport | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ScanError | null>(null)
   const [copied, setCopied] = useState<"raw" | "markdown" | "prompt" | null>(null)
   const [groupBy, setGroupBy] = useState<GroupBy>("component")
 
@@ -47,22 +103,69 @@ function IndexPopup() {
       const active = await loadActiveRules()
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true })
       const tabId = tabs[0]?.id
-      if (!tabId) throw new Error("No active tab found")
+      if (!tabId) {
+        throw { code: "NO_ACTIVE_TAB", message: "No active tab found" } satisfies ScanError
+      }
 
       const response = await chrome.tabs.sendMessage(tabId, {
         type: "SCAN_PAGE",
         rules: active.rules.map(ruleToWire),
+        ruleSource: active.source,
       })
 
       if (!response || !response.report) {
-        throw new Error(
-          "No response from content script. Is the extension active on this page?",
-        )
+        throw {
+          code: "CONTENT_SCRIPT_MISSING",
+          message:
+            "No response from content script. Is the extension active on this page?",
+        } satisfies ScanError
+      }
+      if (response.error) {
+        throw response.error
+      }
+
+      if (!isValidReport(response.report)) {
+        const coerced = coerceReport(response.report)
+        const v = validateReport(response.report)
+        const fields =
+          v.ok
+            ? ""
+            : ` (missing: ${v.fields.join(", ") || v.reason})`
+        if (!coerced) {
+          throw {
+            code: "SCAN_FAILED",
+            message: `content script returned a malformed report${fields}`,
+          } satisfies ScanError
+        }
+        // Partial report — render what came through and surface the
+        // missing-field diagnostic as a per-report error so the
+        // user sees what's wrong but can still inspect the findings.
+        coerced.errors = [
+          ...coerced.errors,
+          {
+            code: "SCAN_FAILED",
+            message: `content script returned a malformed report${fields}`,
+          },
+        ]
+        setReport(coerced)
+        return
       }
 
       setReport(response.report)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Scan failed")
+      if (
+        typeof e === "object" &&
+        e !== null &&
+        "code" in e &&
+        "message" in e
+      ) {
+        setError(e as ScanError)
+      } else {
+        setError({
+          code: "SCAN_FAILED",
+          message: e instanceof Error ? e.message : "Scan failed",
+        })
+      }
     } finally {
       setLoading(false)
     }
@@ -72,16 +175,24 @@ function IndexPopup() {
     if (!report) return
 
     let text: string
-    switch (format) {
-      case "raw":
-        text = formatRaw(report)
-        break
-      case "markdown":
-        text = formatMarkdown(report)
-        break
-      case "prompt":
-        text = formatPrompt(report)
-        break
+    try {
+      switch (format) {
+        case "raw":
+          text = formatRaw(report)
+          break
+        case "markdown":
+          text = formatMarkdown(report)
+          break
+        case "prompt":
+          text = formatPrompt(report)
+          break
+      }
+    } catch (e) {
+      setError({
+        code: "REPORT_FORMAT_FAILED",
+        message: e instanceof Error ? e.message : "report format failed",
+      })
+      return
     }
 
     await copyToClipboard(text)
@@ -89,19 +200,17 @@ function IndexPopup() {
     setTimeout(() => setCopied(null), 2000)
   }
 
-  const passCount = report ? report.results.filter((r) => r.passed).length : 0
-  const failCount = report ? report.results.filter((r) => !r.passed).length : 0
-  const errors =
-    report && report.results.filter((r) => r.severity === "error" && !r.passed).length
-  const warnings =
-    report && report.results.filter((r) => r.severity === "warning" && !r.passed).length
+  // Defensive reads — every downstream iterator that touches
+  // `report.findings[i].passed` is gated behind these guards so a
+  // malformed response can't blank the popup.
+  const passCount = report?.summary?.passed ?? 0
+  const failCount = report?.summary?.failed ?? 0
+  const errors = report?.summary?.errors ?? 0
+  const warnings = report?.summary?.warnings ?? 0
 
-  const groups: SourceGroup[] = report
-    ? groupFailedFindings(report, groupBy)
-    : []
-
-  const sourceSummary = report ? summarizeSourceResolution(report) : null
-  const duplicates = report ? countDuplicatesByRule(report) : []
+  const groups: SourceGroup[] = report ? safeGroupFailedFindings(report, groupBy) : []
+  const sourceSummary = report ? safeSummarizeSourceResolution(report) : null
+  const duplicates = report ? safeCountDuplicatesByRule(report) : []
 
   return (
     <div className="bg-gray-900 text-gray-100 p-4 min-h-screen font-sans">
@@ -127,7 +236,31 @@ function IndexPopup() {
 
       {error && (
         <div className="mt-3 px-3 py-2 bg-red-900 rounded-md text-[13px] text-red-400">
-          <span className="mr-1">&#9888;</span> {error}
+          <span className="mr-1">&#9888;</span> {error.message}
+          <span className="ml-2 text-[10px] font-mono uppercase text-red-300">
+            [{error.code}]
+          </span>
+        </div>
+      )}
+
+      {report && report.errors.length > 0 && (
+        <div className="mt-3 flex flex-col gap-1">
+          {report.errors.map((err, i) => (
+            <div
+              key={`${err.code}-${i}`}
+              className="px-3 py-2 bg-red-900/60 border border-red-800 rounded-md text-[12px] text-red-300"
+            >
+              <span className="font-mono uppercase text-[10px] mr-2 text-red-200">
+                [{err.code}]
+              </span>
+              {err.message}
+              {err.detail && (
+                <span className="block text-[10px] text-red-400 mt-0.5">
+                  {err.detail}
+                </span>
+              )}
+            </div>
+          ))}
         </div>
       )}
 
@@ -140,12 +273,12 @@ function IndexPopup() {
             <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-red-900 text-red-400">
               {failCount} failed
             </span>
-            {(errors ?? 0) > 0 && (
+            {errors > 0 && (
               <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-red-900 text-red-400">
                 {errors} errors
               </span>
             )}
-            {(warnings ?? 0) > 0 && (
+            {warnings > 0 && (
               <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-yellow-900 text-yellow-400">
                 {warnings} warnings
               </span>
@@ -245,12 +378,55 @@ function IndexPopup() {
   )
 }
 
+function safeGroupFailedFindings(
+  report: AuditReport,
+  groupBy: GroupBy,
+): SourceGroup[] {
+  try {
+    return groupFailedFindings(report, groupBy)
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("groupFailedFindings threw", e)
+    return []
+  }
+}
+
+function safeSummarizeSourceResolution(
+  report: AuditReport,
+): ReturnType<typeof summarizeSourceResolution> {
+  try {
+    return summarizeSourceResolution(report)
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("summarizeSourceResolution threw", e)
+    return {
+      total: 0,
+      resolved: 0,
+      partial: 0,
+      unavailable: 0,
+      error: 0,
+    }
+  }
+}
+
+function safeCountDuplicatesByRule(
+  report: AuditReport,
+): ReturnType<typeof countDuplicatesByRule> {
+  try {
+    return countDuplicatesByRule(report)
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("countDuplicatesByRule threw", e)
+    return []
+  }
+}
+
 function FindingGroup({
   group,
   report,
 }: {
   group: SourceGroup
-  report: DriftReport
+  report: AuditReport
 }) {
   const heading =
     group.filePath || group.componentName
@@ -268,11 +444,11 @@ function FindingGroup({
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
-        {group.findings.map((result) => (
+        {group.findings.map((finding) => (
           <FindingCard
-            key={result.ruleId}
-            result={result}
-            allResults={report.results}
+            key={finding.findingId}
+            finding={finding}
+            report={report}
           />
         ))}
       </div>
@@ -281,19 +457,19 @@ function FindingGroup({
 }
 
 function FindingCard({
-  result,
-  allResults,
+  finding,
+  report,
 }: {
-  result: DriftResult
-  allResults: DriftResult[]
+  finding: AuditFinding
+  report: AuditReport
 }) {
-  void allResults
+  void report
   return (
     <div
       className={`p-2 rounded-md border bg-gray-900 ${
-        result.severity === "error"
+        finding.severity === "error"
           ? "border-red-800"
-          : result.severity === "warning"
+          : finding.severity === "warning"
             ? "border-yellow-800"
             : "border-gray-700"
       }`}
@@ -301,43 +477,59 @@ function FindingCard({
       <div className="flex justify-between items-center mb-1 gap-2">
         <span
           className="font-mono text-[11px] text-blue-400 truncate flex-1"
-          title={result.element?.cssPath ?? result.selector}
+          title={finding.element?.cssPath ?? finding.ruleId}
         >
-          {result.element?.cssPath ?? result.selector}
+          {finding.element?.cssPath ?? finding.ruleId}
         </span>
         <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-gray-700 text-gray-300 flex-shrink-0">
-          {result.severity}
+          {finding.severity}
         </span>
       </div>
-      <div className="text-[12px] text-gray-300 mb-1">{result.description}</div>
+      <div className="text-[12px] text-gray-300 mb-1">{finding.description}</div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400">
         <span>
           Expected:{" "}
           <code className="font-mono text-gray-200 bg-gray-800 px-1 py-0.5 rounded">
-            {result.expected}
+            {formatValue(finding.expected)}
           </code>
         </span>
         <span>
           Actual:{" "}
           <code className="font-mono text-gray-200 bg-gray-800 px-1 py-0.5 rounded">
-            {result.actual ?? "null"}
+            {finding.actual ?? "null"}
           </code>
+        </span>
+        <span className="font-mono text-[10px] text-gray-500 truncate" title={finding.findingId}>
+          {finding.findingId}
         </span>
       </div>
     </div>
   )
 }
 
+function formatValue(value: unknown): string {
+  if (typeof value === "string") return value
+  if (typeof value === "number") return String(value)
+  if (value instanceof RegExp) return value.source
+  if (Array.isArray(value)) return value.join(", ")
+  if (typeof value === "object" && value !== null) {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
+
 const mount = () => {
   const root = document.getElementById("__plasmo")
   if (!root) return
-  const reactRoot = (window as unknown as { PlasmoCSUIMount?: { mount: (el: Element, c: React.ReactElement) => void } }).PlasmoCSUIMount
+  const reactRoot = (window as unknown as { PlasmoCSUIMount?: { mount: (el: Element, c: ReactElement) => void } }).PlasmoCSUIMount
   if (reactRoot?.mount) {
-    reactRoot.mount(root, <IndexPopup />)
+    reactRoot.mount(root, <ErrorBoundary><IndexPopup /></ErrorBoundary>)
   } else {
-    import("react-dom/client").then(({ createRoot }) => {
-      createRoot(root).render(<IndexPopup />)
-    })
+    createRoot(root).render(
+      <ErrorBoundary>
+        <IndexPopup />
+      </ErrorBoundary>,
+    )
   }
 }
 

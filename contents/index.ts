@@ -4,76 +4,84 @@ import type {
   ScanPageResponse,
   WireRule,
 } from "./types"
+import type {
+  AuditReport,
+  ReportSummary,
+  ReportViewport,
+  RuleSourceKind,
+  ScanErrorCode,
+} from "../rules/types"
 
 // ** import lib
-import { extractStyles } from "./dom-extractor"
-import { evaluateRules } from "../rules/evaluate-rules"
+import { runScan, toScanError } from "./scan-pipeline"
 import { wireToRule } from "./types"
-import { clearScanIds } from "./element-identity"
-import { SourceBridgeClient } from "./source-bridge-client"
-import {
-  applySourcesToFindings,
-  collectFailedScanIds,
-} from "../source-mapping"
 
 chrome.runtime.onMessage.addListener(
-  (message: ScanPageRequest, _sender, sendResponse) => {
+  (
+    message: ScanPageRequest,
+    _sender: chrome.runtime.MessageSender,
+    sendResponse: (response: ScanPageResponse) => void,
+  ) => {
     if (message.type !== "SCAN_PAGE") return
 
-    let scannedElements: Element[] = []
-    try {
-      void runScanPage(message.rules, (els) => {
-        scannedElements = els
-      })
-        .then((report) => sendResponse({ report }))
-        .catch((e) => {
-          sendResponse({
-            report: {
-              url: typeof window !== "undefined" ? window.location.href : "",
-              timestamp: Date.now(),
-              results: [],
-            },
-            error: e instanceof Error ? e.message : "scan failed",
-          })
+    void (async () => {
+      const ruleSource: RuleSourceKind = message.ruleSource ?? "default"
+      try {
+        const result = await runScan({
+          selectors: [],
+          properties: [],
+          rules: message.rules,
+          ruleSource,
         })
-        .finally(() => {
-          clearScanIds(scannedElements)
+        if (result.error) {
+          sendResponse({ report: result.report, error: result.error })
+        } else {
+          sendResponse({ report: result.report })
+        }
+      } catch (e) {
+        const err = toScanError(e)
+        sendResponse({
+          report: emptyReport(ruleSource),
+          error: err,
         })
-    } catch (e) {
-      sendResponse({
-        report: {
-          url: typeof window !== "undefined" ? window.location.href : "",
-          timestamp: Date.now(),
-          results: [],
-        },
-        error: e instanceof Error ? e.message : "scan failed",
-      })
-      clearScanIds(scannedElements)
-    }
+      }
+    })()
     return true
   },
 )
 
-async function runScanPage(
-  wireRules: WireRule[],
-  collectScanned: (elements: Element[]) => void,
-): Promise<ScanPageResponse["report"]> {
-  const rules = wireRules.map(wireToRule)
-  const selectors = [...new Set(rules.map((r) => r.selector))]
-  const properties = [...new Set(rules.map((r) => r.property))]
-  const { extracted, scannedElements } = extractStyles(selectors, properties)
-  collectScanned(scannedElements)
-
-  const report = evaluateRules(rules, extracted)
-
-  const failedIds = collectFailedScanIds(report.results)
-  if (failedIds.length > 0) {
-    const client = new SourceBridgeClient()
-    const { sources } = await client.requestSources(failedIds)
-    applySourcesToFindings(report.results, sources)
-  } else {
-    applySourcesToFindings(report.results, new Map())
+function emptyReport(ruleSource: RuleSourceKind): AuditReport {
+  const summary: ReportSummary = {
+    passed: 0,
+    failed: 0,
+    errors: 0,
+    warnings: 0,
+    info: 0,
+    sourceResolved: 0,
+    sourcePartial: 0,
+    sourceUnavailable: 0,
+    sourceError: 0,
   }
-
-  return report
+  const viewport: ReportViewport =
+    typeof window !== "undefined"
+      ? {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          devicePixelRatio: window.devicePixelRatio,
+        }
+      : { width: 0, height: 0, devicePixelRatio: 0 }
+  return {
+    schemaVersion: 2,
+    url: typeof window !== "undefined" ? window.location.href : "",
+    timestamp: Date.now(),
+    viewport,
+    ruleSource,
+    rulesEvaluated: 0,
+    elementsEvaluated: 0,
+    summary,
+    errors: [],
+    findings: [],
+  }
 }
+
+export type { ScanPageResponse, WireRule, ScanPageRequest, ScanErrorCode }
